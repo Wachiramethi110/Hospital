@@ -1,0 +1,796 @@
+<!doctype html>
+<html lang="th">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ระบบจัดการแชทบอท LINE OA • โรงพยาบาลกาฬสินธุ์</title>
+    <link rel="stylesheet" href="/admin/styles.css" />
+  </head>
+  <body>
+    <!-- Login View -->
+    <div id="login-screen" class="login-screen">
+      <div class="login-card">
+        <div class="brand-badge">🏥 โรงพยาบาลกาฬสินธุ์ • LINE OA</div>
+        <h1>ศูนย์ควบคุมระบบแชทบอท 24 ชม.</h1>
+        <p class="muted">จัดการเวลาทำการ คลินิก วันหยุด ประกาศ และตอบแชทสดผู้ป่วยในที่เดียว</p>
+        <form id="login-form">
+          <label>
+            ชื่อผู้ใช้
+            <input type="text" id="login-username" value="Admin" required autocomplete="username" />
+          </label>
+          <label>
+            รหัสผ่าน
+            <input type="password" id="login-password" required autocomplete="current-password" placeholder="กรอกรหัสผ่านผู้ดูแล" />
+          </label>
+          <div id="login-error" class="alert alert-danger hidden"></div>
+          <button type="submit" class="btn btn-primary btn-full">เข้าสู่ระบบจัดการ</button>
+        </form>
+        <p class="login-hint">ตั้งค่ารหัสผ่านได้ที่ไฟล์ <code>.env</code> (<code>ADMIN_USERNAME</code> / <code>ADMIN_PASSWORD</code>)</p>
+      </div>
+    </div>
+
+    <!-- Main Admin Shell -->
+    <div id="app-shell" class="app-shell hidden">
+      <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
+
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-header">
+          <div class="sidebar-logo">🏥</div>
+          <div>
+            <div class="sidebar-title">รพ.กาฬสินธุ์</div>
+            <div class="sidebar-sub">LINE OA Console 24/7</div>
+          </div>
+        </div>
+
+        <nav class="nav-list" id="nav-list">
+          <div class="nav-section-title">งานบริการประจำวัน</div>
+          <button class="nav-item active" data-tab="dashboard">
+            <span>📊 ภาพรวม &amp; สถานะสด</span>
+            <span class="kbd-hint">Alt+1</span>
+          </button>
+          <button class="nav-item" data-tab="livechat">
+            <span>👩‍⚕️ แชทสดเจ้าหน้าที่</span>
+            <span id="livechat-badge" class="badge hidden">0</span>
+          </button>
+          <button class="nav-item" data-tab="inbox">
+            <span>📥 คำถามรอนำเข้า FAQ</span>
+            <span id="inbox-badge" class="badge hidden">0</span>
+          </button>
+
+          <div class="nav-section-title">ฐานข้อมูลโรงพยาบาล</div>
+          <button class="nav-item" data-tab="clinics">
+            <span>🏥 คลินิก &amp; เวลาทำการ</span>
+          </button>
+          <button class="nav-item" data-tab="holidays">
+            <span>🗓️ วันหยุด &amp; ปิดพิเศษ</span>
+          </button>
+          <button class="nav-item" data-tab="announcements">
+            <span>📢 ประกาศแจ้งเตือน</span>
+          </button>
+          <button class="nav-item" data-tab="faqs">
+            <span>💡 คลังคำถาม (FAQ)</span>
+          </button>
+
+          <div class="nav-section-title">เครื่องมือ &amp; ระบบ 24 ชม.</div>
+          <button class="nav-item" data-tab="simulator">
+            <span>💬 จำลองแชท (Simulator)</span>
+          </button>
+          <button class="nav-item" data-tab="settings">
+            <span>🚀 ตั้งค่า &amp; รัน 24 ชม. ฟรี</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="clock-box">
+            <div class="clock-label">เวลาประเทศไทย (Asia/Bangkok)</div>
+            <div id="live-bkk-clock" class="clock-time">--:--</div>
+          </div>
+          <div class="sidebar-footer-btns">
+            <button id="sound-toggle-btn" class="btn btn-outline btn-sm" title="สลับเสียงกระดิ่งเมื่อมีแชทเข้า">🔔 เสียง: เปิด</button>
+            <button id="logout-btn" class="btn btn-outline btn-sm">ออกระบบ</button>
+          </div>
+        </div>
+      </aside>
+
+      <div class="workspace-wrap">
+        <!-- Sticky Quick Operational Topbar -->
+        <header class="topbar">
+          <div class="topbar-left">
+            <button id="mobile-menu-btn" class="btn-icon mobile-only" aria-label="เมนู">☰</button>
+            <button id="topbar-runtime-pill" class="status-pill status-pill-ok" data-jump-tab="settings">
+              <span class="pulse-dot"></span>
+              <span id="topbar-runtime-text">ระบบออนไลน์ 24 ชม.</span>
+            </button>
+            <button id="topbar-open-pill" class="status-pill status-pill-soft" data-jump-tab="clinics">
+              🏥 เปิดตอนนี้: <strong id="topbar-open-count">-</strong> แผนก
+            </button>
+          </div>
+          <div class="topbar-right">
+            <button class="btn btn-sm btn-outline" data-jump-tab="announcements">+ ประกาศด่วน</button>
+            <button class="btn btn-sm btn-outline" data-jump-tab="simulator">🧪 ทดสอบบอท</button>
+            <button class="btn btn-sm btn-primary" data-jump-tab="livechat">
+              👩‍⚕️ เปิดแชทสด <span id="topbar-unread-chip" class="inline-count hidden">0</span>
+            </button>
+          </div>
+        </header>
+
+        <main class="main-content">
+          <div id="toast" class="toast hidden"></div>
+
+          <!-- TAB 1: Dashboard -->
+          <section id="tab-dashboard" class="tab-panel active">
+            <div class="page-header">
+              <div>
+                <h2>📊 ภาพรวมระบบ &amp; สถานะการทำงาน 24 ชั่วโมง</h2>
+                <p class="muted">ติดตามความพร้อมบอท LINE OA สถานะคลินิกแบบเรียลไทม์ และประวัติคำถามล่าสุด</p>
+              </div>
+              <button class="btn btn-outline" id="btn-refresh-overview">🔄 รีเฟรชข้อมูล</button>
+            </div>
+
+            <div id="unverified-banner" class="alert alert-warn hidden"></div>
+
+            <!-- 24/7 Runtime Quick Status Strip -->
+            <div id="runtime-banner-card" class="runtime-strip"></div>
+
+            <div class="stats-grid" id="stats-grid"></div>
+
+            <div class="two-col">
+              <div class="card">
+                <div class="card-header-inline">
+                  <h3>🟢 สถานะคลินิกขณะนี้ (Real-time)</h3>
+                  <div class="seg-group" id="dash-clinic-filter">
+                    <button class="seg-btn active" data-dash-filter="open">เปิดตอนนี้</button>
+                    <button class="seg-btn" data-dash-filter="all">ดูทั้งหมด</button>
+                  </div>
+                </div>
+                <div id="dashboard-live-clinics" class="clinic-status-list"></div>
+              </div>
+
+              <div class="card">
+                <h3>🔌 ความเสถียรการเชื่อมต่อ &amp; สัดส่วนการตอบ</h3>
+                <div id="system-health-box"></div>
+                <h4 style="margin: 1rem 0 0.5rem; font-size: 0.92rem; color: var(--muted);">สัดส่วนชั้นการประมวลผล (4-Stage Hybrid)</h4>
+                <div id="stage-breakdown-box"></div>
+              </div>
+            </div>
+
+            <div class="card" style="margin-top: 1rem;">
+              <div class="card-header-inline">
+                <h3>🕒 ประวัติคำถามล่าสุดจากผู้ใช้งาน</h3>
+                <button class="btn btn-sm btn-outline" data-jump-tab="inbox">ดูคำถามที่รอเพิ่มเป็น FAQ →</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>เวลา</th>
+                      <th>ช่องทาง</th>
+                      <th>คำถาม</th>
+                      <th>ชั้นที่ตอบ</th>
+                      <th>ความเร็ว</th>
+                      <th>ผลประเมิน</th>
+                    </tr>
+                  </thead>
+                  <tbody id="recent-logs-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 2: Live Staff Chat / Handover -->
+          <section id="tab-livechat" class="tab-panel">
+            <div class="page-header" style="margin-bottom: 0.75rem;">
+              <div>
+                <h2>👩‍⚕️ ศูนย์แชทสดเจ้าหน้าที่ (บอท + พนักงาน)</h2>
+                <p class="muted">พิมพ์ตอบได้ทันที (ระบบพักบอทให้อัตโนมัติ) • กด <code>Enter</code> ส่งทันที • <code>Shift+Enter</code> ขึ้นบรรทัดใหม่</p>
+              </div>
+              <div class="header-actions">
+                <a href="https://chat.line.biz" target="_blank" rel="noopener" class="btn btn-outline">💬 เปิด LINE OA Chat (ฟรีไม่จำกัด) ↗</a>
+                <button class="btn btn-outline" id="btn-refresh-livechat">🔄 รีเฟรช</button>
+              </div>
+            </div>
+
+            <div class="livechat-layout">
+              <div class="card livechat-sidebar">
+                <div class="lc-sidebar-tools">
+                  <input type="text" id="lc-search-input" placeholder="🔍 ค้นหาชื่อหรือข้อความ..." autocomplete="off" />
+                  <div class="lc-filter-row" id="lc-filter-row">
+                    <button class="lc-filter-btn active" data-filter="all">ทั้งหมด</button>
+                    <button class="lc-filter-btn" data-filter="human">👩‍⚕️ รอเจ้าหน้าที่</button>
+                    <button class="lc-filter-btn" data-filter="unread">🔴 ยังไม่อ่าน</button>
+                  </div>
+                </div>
+                <div id="livechat-sessions-list" class="stack-list"></div>
+              </div>
+
+              <div class="card livechat-pane">
+                <div id="livechat-empty" class="lc-empty-state">
+                  <div style="font-size:2.4rem;margin-bottom:0.5rem;">💬</div>
+                  <strong>เลือกห้องแชทด้านซ้ายเพื่อเริ่มตอบผู้ป่วย</strong>
+                  <p class="muted" style="max-width:390px;margin:0.4rem auto 0;">
+                    เมื่อมีข้อความใหม่จาก LINE จะมีเสียงกระดิ่งและป้ายเด้งแจ้งเตือนทันที สามารถกดข้อความด่วน 1 คลิก หรือส่งการ์ดเวลาทำการคลินิกให้ผู้ป่วยได้เลย
+                  </p>
+                </div>
+                <div id="livechat-active" class="livechat-active hidden">
+                  <div class="livechat-header">
+                    <div class="lc-user-ident">
+                      <div id="lc-user-avatar" class="lc-avatar">👤</div>
+                      <div>
+                        <strong id="lc-user-name">-</strong>
+                        <div id="lc-user-meta" class="muted"></div>
+                      </div>
+                    </div>
+                    <div class="livechat-actions">
+                      <button class="btn btn-sm btn-outline" id="lc-btn-takeover">⏸️ พักบอท</button>
+                      <button class="btn btn-sm btn-primary" id="lc-btn-return-bot">🤖 ปิดเคสคืนบอท</button>
+                    </div>
+                  </div>
+
+                  <div id="lc-messages" class="lc-messages"></div>
+
+                  <div class="lc-toolbox">
+                    <div class="lc-toolbox-row">
+                      <div class="lc-toolbox-label">
+                        <span>⚡ ข้อความตอบด่วน:</span>
+                        <label class="lc-instant-toggle" title="เปิดไว้เมื่อคลิกข้อความด่วนจะส่งเข้า LINE ทันที">
+                          <input type="checkbox" id="lc-instant-send" /> ส่งทันที 1 คลิก
+                        </label>
+                      </div>
+                      <button type="button" class="btn btn-sm btn-outline" id="btn-manage-templates">+ เพิ่มข้อความด่วน</button>
+                    </div>
+                    <div id="lc-templates-bar" class="lc-templates-bar"></div>
+
+                    <div class="lc-clinic-push-row">
+                      <select id="lc-clinic-select" aria-label="เลือกคลินิกเพื่อส่งการ์ด">
+                        <option value="">🏥 ส่งการ์ดเวลาทำการคลินิกแบบสด (1 คลิก)...</option>
+                      </select>
+                      <button type="button" class="btn btn-sm btn-outline" id="lc-btn-send-clinic">📤 ส่งการ์ดคลินิก</button>
+                    </div>
+                  </div>
+
+                  <form id="lc-reply-form" class="lc-composer">
+                    <textarea
+                      id="lc-reply-input"
+                      rows="2"
+                      placeholder="พิมพ์คำตอบที่นี่ (Enter = ส่งเข้า LINE ทันที, Shift+Enter = ขึ้นบรรทัดใหม่)..."
+                    ></textarea>
+                    <div class="lc-composer-actions">
+                      <button type="submit" class="btn btn-primary" id="lc-btn-send">ส่งเข้า LINE</button>
+                      <button type="button" class="btn btn-outline btn-sm" id="lc-btn-send-close" title="ส่งข้อความนี้แล้วคืนให้บอทดูแลต่อในคลิกเดียว">✅ ส่ง + คืนบอท</button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 3: Simulator -->
+          <section id="tab-simulator" class="tab-panel">
+            <div class="page-header">
+              <div>
+                <h2>💬 จำลองแชท &amp; ทดสอบข้ามเวลา (LINE Simulator)</h2>
+                <p class="muted">ทดสอบคำตอบบอทล่วงหน้าสำหรับวันเสาร์-อาทิตย์ ช่วงปิดรับบัตรคิว หรือวันหยุดสงกรานต์</p>
+              </div>
+              <button class="btn btn-outline" id="btn-sim-clear">🗑️ ล้างหน้าแชท</button>
+            </div>
+
+            <div class="card sim-time-bar">
+              <div class="sim-time-row">
+                <label class="inline-label">
+                  <span>⏱️ จำลองวัน/เวลา (Asia/Bangkok):</span>
+                  <input type="datetime-local" id="sim-time-input" />
+                </label>
+                <button class="btn btn-sm btn-outline" id="sim-time-now">ใช้เวลาจริงตอนนี้</button>
+              </div>
+              <div class="preset-chips">
+                <button class="chip" data-preset="2026-12-21T10:00">จันทร์ 10:00 (ในเวลา)</button>
+                <button class="chip" data-preset="2026-12-21T15:45">จันทร์ 15:45 (ปิดรับบัตร)</button>
+                <button class="chip" data-preset="2026-12-21T18:30">จันทร์ 18:30 (นอกเวลา SMC)</button>
+                <button class="chip" data-preset="2026-12-20T10:00">อาทิตย์ 10:00 (เช้า)</button>
+                <button class="chip" data-preset="2026-12-20T14:30">อาทิตย์ 14:30 (ปิดแล้ว)</button>
+                <button class="chip" data-preset="2026-04-13T09:30">วันสงกรานต์ 13 เม.ย. 09:30</button>
+              </div>
+            </div>
+
+            <div class="sim-layout">
+              <div class="phone-frame">
+                <div class="phone-header">
+                  <div>
+                    <strong>🏥 โรงพยาบาลกาฬสินธุ์</strong>
+                    <div class="phone-sub">LINE Official Account (Simulator)</div>
+                  </div>
+                  <span id="sim-active-clock" class="phone-clock">เวลาจริง</span>
+                </div>
+
+                <div id="sim-messages" class="chat-stream"></div>
+                <div id="sim-quick-replies" class="quick-reply-bar"></div>
+
+                <div class="rich-menu-grid">
+                  <button data-postback="action=open_now">🟢 เปิดตอนนี้ไหม</button>
+                  <button data-postback="action=clinics_menu">📋 ตารางคลินิก</button>
+                  <button data-postback="action=clinic&id=smc">🌙 นอกเวลา SMC</button>
+                  <button data-postback="action=holidays">🗓️ วันหยุด &amp; ประกาศ</button>
+                  <button data-postback="action=contact">📞 เบอร์ &amp; แผนที่</button>
+                  <button data-postback="action=handover">🚑 ฉุกเฉิน/เจ้าหน้าที่</button>
+                </div>
+
+                <form id="sim-form" class="chat-input-bar">
+                  <input
+                    type="text"
+                    id="sim-input"
+                    placeholder="พิมพ์คำถาม เช่น ตอนนี้เปิดไหม / พรุ่งนี้ทำฟันเปิดกี่โมง..."
+                    autocomplete="off"
+                  />
+                  <button type="submit" class="btn btn-primary">ส่ง</button>
+                </form>
+              </div>
+
+              <div class="card sim-inspector">
+                <h3>🧪 ตัวอย่างคำถามทดสอบด่วน (คลิกเพื่อส่ง)</h3>
+                <div class="sample-questions">
+                  <button class="chip sample-q">ตอนนี้โรงพยาบาลเปิดไหม</button>
+                  <button class="chip sample-q">พรุ่งนี้ทำฟันเปิดกี่โมง</button>
+                  <button class="chip sample-q">วันเสาร์-อาทิตย์เปิดไหม</button>
+                  <button class="chip sample-q">คลินิกนอกเวลา SMC เปิดวันไหนบ้าง</button>
+                  <button class="chip sample-q">วันสงกรานต์เปิดไหม</button>
+                  <button class="chip sample-q">เวลาเยี่ยมไข้กี่โมง</button>
+                  <button class="chip sample-q">มาหาหมอต้องเตรียมเอกสารอะไรบ้าง</button>
+                  <button class="chip sample-q">เจ็บหน้าอกหายใจไม่ออก</button>
+                </div>
+
+                <h3 style="margin-top: 1.25rem;">🔍 ผลการวิเคราะห์คำตอบล่าสุด</h3>
+                <div id="sim-debug-meta" class="debug-meta muted">ยังไม่มีการทดสอบ — คลิกคำถามตัวอย่างด้านบนได้เลย</div>
+                <details style="margin-top: 0.75rem;">
+                  <summary style="cursor:pointer;font-weight:600;font-size:0.86rem;">ดูโครงสร้าง LINE Flex JSON</summary>
+                  <pre id="sim-debug-json" class="json-viewer">{}</pre>
+                </details>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 4: Clinics & Schedules -->
+          <section id="tab-clinics" class="tab-panel">
+            <div class="page-header">
+              <div>
+                <h2>🏥 คลินิกและตารางเวลาทำการ</h2>
+                <p class="muted">ค้นหา กรองหมวดหมู่ กดยืนยันความถูกต้องได้ใน 1 คลิก หรือปรับเวลาเปิด-ปิดและเวลาปิดรับบัตรคิว</p>
+              </div>
+              <div class="header-actions">
+                <button class="btn btn-outline" id="btn-verify-all-clinics">✅ ยืนยันคลินิกทั้งหมด</button>
+                <button class="btn btn-primary" id="btn-new-clinic">+ เพิ่มคลินิกใหม่</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="filter-toolbar">
+                <input type="text" id="clinic-search-input" class="search-box" placeholder="🔍 ค้นหาชื่อคลินิก รหัส อาคาร หรือคำพ้อง (เช่น ทำฟัน, SMC)..." />
+                <div class="filter-pills" id="clinic-cat-pills">
+                  <button class="pill-btn active" data-cat="all">ทั้งหมด</button>
+                  <button class="pill-btn" data-cat="general_smc">ทั่วไป &amp; นอกเวลา</button>
+                  <button class="pill-btn" data-cat="specialty">คลินิกเฉพาะทาง</button>
+                  <button class="pill-btn" data-cat="support">สนับสนุน/ห้องยา</button>
+                  <button class="pill-btn" data-cat="unverified">⏳ รอยืนยัน</button>
+                </div>
+              </div>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>คลินิก / แผนก</th>
+                      <th>เวลาทำการโดยสรุป</th>
+                      <th>วันหยุดราชการ</th>
+                      <th>สถานที่ / โทร</th>
+                      <th>สถานะข้อมูล</th>
+                      <th style="text-align:right;">จัดการ</th>
+                    </tr>
+                  </thead>
+                  <tbody id="clinics-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 5: Holidays & Overrides -->
+          <section id="tab-holidays" class="tab-panel">
+            <div class="page-header">
+              <div>
+                <h2>🗓️ วันหยุดราชการไทย &amp; ประกาศปิด/เปิดพิเศษเฉพาะวัน</h2>
+                <p class="muted">ระบบคำนวณสถานะเปิด-ปิดและวันเปิดรอบถัดไปตามตารางในหน้านี้โดยอัตโนมัติ</p>
+              </div>
+            </div>
+
+            <div class="two-col">
+              <div class="card">
+                <h3>⚡ แจ้งปิด/เปิดคลินิกกรณีพิเศษเฉพาะวัน (Overrides)</h3>
+                <form id="override-form" class="stacked-form">
+                  <div class="form-row">
+                    <label>
+                      วันที่
+                      <input type="date" id="ov-date" required />
+                    </label>
+                    <label>
+                      คลินิกที่มีผล
+                      <select id="ov-clinic">
+                        <option value="">ทั้งโรงพยาบาล (ยกเว้น ER 24 ชม.)</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="form-row">
+                    <label>
+                      รูปแบบ
+                      <select id="ov-is-closed">
+                        <option value="true">🔴 ปิดทำการชั่วคราว</option>
+                        <option value="false">🟢 เปิดเวลาทำการพิเศษ</option>
+                      </select>
+                    </label>
+                    <label>
+                      สาเหตุที่แจ้งผู้ป่วย
+                      <input type="text" id="ov-reason" required placeholder="เช่น ปิดอบรมเจ้าหน้าที่ / ปิดซ่อมบำรุง" />
+                    </label>
+                  </div>
+                  <div id="ov-custom-hours" class="form-row hidden">
+                    <label>เปิด <input type="time" id="ov-open" value="08:00" /></label>
+                    <label>ปิด <input type="time" id="ov-close" value="12:00" /></label>
+                    <label>ปิดรับบัตร <input type="time" id="ov-lastreg" value="11:30" /></label>
+                  </div>
+                  <button type="submit" class="btn btn-primary">บันทึกข้อยกเว้นเฉพาะวัน</button>
+                </form>
+
+                <div class="table-wrap" style="margin-top: 1rem;">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>วันที่</th>
+                        <th>คลินิก</th>
+                        <th>รายละเอียด</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody id="overrides-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="card">
+                <h3>📅 ปฏิทินวันหยุดราชการไทย</h3>
+                <form id="holiday-form" class="stacked-form">
+                  <div class="form-row">
+                    <label>วันที่ <input type="date" id="hol-date" required /></label>
+                    <label>ชื่อวันหยุด <input type="text" id="hol-name" required placeholder="เช่น วันหยุดราชการกรณีพิเศษ" /></label>
+                  </div>
+                  <button type="submit" class="btn btn-primary">+ เพิ่ม/อัปเดตวันหยุด</button>
+                </form>
+
+                <div class="table-wrap" style="margin-top: 1rem; max-height: 450px; overflow-y: auto;">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>วันที่</th>
+                        <th>ชื่อวันหยุด</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody id="holidays-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 6: Announcements -->
+          <section id="tab-announcements" class="tab-panel">
+            <div class="page-header">
+              <div>
+                <h2>📢 ประกาศแจ้งเตือนผู้ป่วย (แนบในคำตอบอัตโนมัติ)</h2>
+                <p class="muted">ประกาศที่อยู่ในช่วงวันที่กำหนดจะถูกแนบแจ้งเตือนผู้ป่วยบนการ์ด LINE โดยอัตโนมัติ</p>
+              </div>
+            </div>
+
+            <div class="two-col">
+              <div class="card">
+                <h3>สร้างประกาศใหม่</h3>
+                <form id="announcement-form" class="stacked-form">
+                  <label>หัวข้อประกาศ <input type="text" id="ann-title" required placeholder="เช่น แจ้งย้ายจุดคัดกรองชั่วคราว" /></label>
+                  <label>รายละเอียด <textarea id="ann-body" rows="3" required placeholder="รายละเอียดที่ต้องการแจ้งผู้ป่วย"></textarea></label>
+                  <div class="form-row">
+                    <label>
+                      ระดับความสำคัญ
+                      <select id="ann-severity">
+                        <option value="info">📢 ทั่วไป (Info)</option>
+                        <option value="warning">⚠️ สำคัญ (Warning)</option>
+                        <option value="urgent">🚨 เร่งด่วน (Urgent)</option>
+                      </select>
+                    </label>
+                    <label>
+                      คลินิกที่เกี่ยวข้อง
+                      <select id="ann-clinic">
+                        <option value="">ทุกแผนก (ทั้งโรงพยาบาล)</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="form-row">
+                    <label>เริ่มวันที่ <input type="date" id="ann-start" required /></label>
+                    <label>สิ้นสุดวันที่ <input type="date" id="ann-end" required /></label>
+                  </div>
+                  <button type="submit" class="btn btn-primary">เผยแพร่ประกาศทันที</button>
+                </form>
+              </div>
+
+              <div class="card">
+                <h3>รายการประกาศทั้งหมด</h3>
+                <div id="announcements-list" class="stack-list"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 7: FAQs -->
+          <section id="tab-faqs" class="tab-panel">
+            <div class="page-header">
+              <div>
+                <h2>💡 คลังคำถาม-คำตอบ (Verified FAQ)</h2>
+                <p class="muted">คำตอบมาตรฐานของโรงพยาบาล บอทจะใช้อ้างอิงเป็นลำดับแรกเพื่อให้ตอบตรงประเด็น 100%</p>
+              </div>
+              <div class="header-actions">
+                <button class="btn btn-outline" id="btn-verify-all-faqs">✅ ยืนยัน FAQ ทั้งหมด</button>
+                <button class="btn btn-primary" id="btn-new-faq">+ เพิ่ม FAQ ใหม่</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="filter-toolbar">
+                <input type="text" id="faq-search-input" class="search-box" placeholder="🔍 ค้นหาคำถาม คำตอบ หรือคำสำคัญ..." />
+                <div class="filter-pills" id="faq-cat-pills">
+                  <button class="pill-btn active" data-fcat="all">ทั้งหมด</button>
+                  <button class="pill-btn" data-fcat="hours">เวลาทำการ</button>
+                  <button class="pill-btn" data-fcat="visiting">เยี่ยมไข้</button>
+                  <button class="pill-btn" data-fcat="rights">สิทธิ/เอกสาร</button>
+                  <button class="pill-btn" data-fcat="general">ทั่วไป/ที่ตั้ง</button>
+                </div>
+              </div>
+              <div id="faqs-list" class="stack-list"></div>
+            </div>
+          </section>
+
+          <!-- TAB 8: Unanswered Inbox -->
+          <section id="tab-inbox" class="tab-panel">
+            <div class="page-header">
+              <div>
+                <h2>📥 คำถามที่รอนำเข้าเป็น FAQ</h2>
+                <p class="muted">คำถามจริงจากผู้ใช้งานที่ยังไม่มีในคลังความรู้ กดปุ่ม <strong>+ แปลงเป็น FAQ</strong> เพื่อให้บอทตอบได้ในครั้งถัดไป</p>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>เวลา</th>
+                      <th>คำถามจากผู้ใช้งาน</th>
+                      <th>ช่องทาง</th>
+                      <th style="text-align:right;">จัดการ</th>
+                    </tr>
+                  </thead>
+                  <tbody id="inbox-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 9: Settings, 24/7 Free Hosting & Backup -->
+          <section id="tab-settings" class="tab-panel">
+            <div class="page-header">
+              <div>
+                <h2>🚀 ตั้งค่าโรงพยาบาล, สำรองข้อมูล &amp; ระบบรัน 24 ชั่วโมง (ฟรี 100%)</h2>
+                <p class="muted">จัดการสถานะการทำงานอัตโนมัติ 24 ชม. ข้อมูลติดต่อหลักของโรงพยาบาล และการสำรองข้อมูล</p>
+              </div>
+            </div>
+
+            <!-- 24/7 Free Operation Control Card -->
+            <div class="card" style="margin-bottom: 1rem;">
+              <h3>🟢 สถานะระบบรันบอท 24 ชั่วโมงอัตโนมัติ (ฟรี 0 บาท)</h3>
+              <div id="settings-runtime-detail"></div>
+
+              <div class="free-guide-grid" style="margin-top: 1rem;">
+                <div class="guide-box">
+                  <strong>💻 วิธีที่ 1: รันฟรี 24 ชม. บนเครื่องคอมพิวเตอร์/เซิร์ฟเวอร์ รพ. (เปิดใช้งานอยู่)</strong>
+                  <p class="muted" style="margin-top:0.35rem;">
+                    ระบบ <code>Start-Bot-24x7.bat</code> (Supervisor) ทำงานเบื้องหลังอัตโนมัติแม้รีสตาร์ทเครื่อง หรือเน็ตหลุดชั่วคราว และจะซิงค์ Webhook URL ใหม่เข้า LINE OA ให้เองโดยไม่ต้องก๊อปวาง (ข้อมูลคนไข้อยู่ในเครื่อง รพ. 100% ปลอดภัยตาม PDPA)
+                  </p>
+                </div>
+                <div class="guide-box">
+                  <strong>☁️ วิธีที่ 2: รันฟรี 24 ชม. บน Cloud (กรณีต้องการปิดเครื่องคอมพิวเตอร์นี้)</strong>
+                  <p class="muted" style="margin-top:0.35rem;">
+                    1) อัปโค้ดขึ้น GitHub (ส่วนตัว) แล้วเชื่อมกับ <strong>Render.com (Free Plan)</strong> ด้วยไฟล์ <code>render.yaml</code> ที่มีให้แล้ว<br />
+                    2) สมัคร <strong>UptimeRobot.com (ฟรี)</strong> ตั้ง Monitor ยิงไปที่ <code>https://&lt;ชื่อเว็บของคุณ&gt;/health</code> ทุก 5 นาที เพื่อให้บอทตื่นตัว 24 ชม. ฟรีตลอดชีพ
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div class="two-col">
+              <div class="card">
+                <h3>🏥 ข้อมูลติดต่อพื้นฐานโรงพยาบาล</h3>
+                <form id="settings-form" class="stacked-form">
+                  <label>ชื่อโรงพยาบาล <input type="text" name="hospital_name" required /></label>
+                  <label>ชื่อย่อ <input type="text" name="hospital_short_name" required /></label>
+                  <label>ที่อยู่ <textarea name="address" rows="2" required></textarea></label>
+                  <div class="form-row">
+                    <label>โทรศัพท์กลาง <input type="text" name="main_phone" required /></label>
+                    <label>โทรศัพท์สำรอง <input type="text" name="alt_phone" /></label>
+                  </div>
+                  <div class="form-row">
+                    <label>เบอร์คลินิกนอกเวลา (SMC) <input type="text" name="smc_phone" /></label>
+                    <label>เบอร์ฉุกเฉิน <input type="text" name="emergency_phone" required /></label>
+                  </div>
+                  <label>เว็บไซต์ทางการ <input type="url" name="website" /></label>
+                  <label>ลิงก์ Google Maps <input type="url" name="maps_url" /></label>
+                  <button type="submit" class="btn btn-primary">บันทึกข้อมูลโรงพยาบาล</button>
+                </form>
+              </div>
+
+              <div class="card">
+                <h3>💾 สำรองและกู้คืนข้อมูลทั้งหมด (JSON Backup)</h3>
+                <p class="muted">ระบบสำรองข้อมูลอัตโนมัติทุกวันไว้ที่โฟลเดอร์ <code>backups/</code> (เก็บย้อนหลัง 14 วัน) และสามารถดาวน์โหลดเก็บแยกเองได้ทุกเมื่อ</p>
+                <a href="/admin/api/backup" class="btn btn-primary" style="display:inline-block;margin-top:0.5rem;">⬇️ ดาวน์โหลดไฟล์สำรองข้อมูล (.json)</a>
+
+                <hr style="margin: 1.5rem 0; border: none; border-top: 1px solid var(--border);" />
+                <h4>กู้คืนข้อมูลจากไฟล์สำรอง (.json)</h4>
+                <p class="muted">ระบบจะตรวจสอบโครงสร้างไฟล์ทั้งหมดอัตโนมัติก่อนแทนที่ข้อมูลปัจจุบัน</p>
+                <input type="file" id="restore-file" accept=".json" style="margin: 0.5rem 0;" />
+                <button id="btn-restore-backup" class="btn btn-danger">อัปโหลดและกู้คืนข้อมูล</button>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <!-- Modal: Edit Clinic & Weekly Schedules -->
+    <div id="clinic-modal" class="modal hidden">
+      <div class="modal-backdrop" data-close-modal="clinic-modal"></div>
+      <div class="modal-content modal-lg">
+        <div class="modal-header">
+          <h3 id="clinic-modal-title">แก้ไขข้อมูลคลินิก</h3>
+          <button class="btn-icon" data-close-modal="clinic-modal">✕</button>
+        </div>
+        <form id="clinic-form" class="stacked-form">
+          <div class="form-row">
+            <label>รหัสอ้างอิง (id ภาษาอังกฤษตัวเล็ก) <input type="text" id="cf-id" required pattern="[a-z0-9-]+" /></label>
+            <label>รหัสย่อ (Code) <input type="text" id="cf-code" required /></label>
+          </div>
+          <div class="form-row">
+            <label>ชื่อเต็มคลินิก (ภาษาไทย) <input type="text" id="cf-name" required /></label>
+            <label>ชื่อย่อสำหรับปุ่ม LINE <input type="text" id="cf-short" required /></label>
+          </div>
+          <div class="form-row">
+            <label>
+              หมวดหมู่
+              <select id="cf-category">
+                <option value="general">ผู้ป่วยนอกทั่วไป (general)</option>
+                <option value="smc">คลินิกพิเศษนอกเวลา (smc)</option>
+                <option value="specialty">คลินิกเฉพาะทาง (specialty)</option>
+                <option value="emergency">ฉุกเฉิน (emergency)</option>
+                <option value="support">สนับสนุน/ห้องยา/ตรวจสุขภาพ (support)</option>
+              </select>
+            </label>
+            <label>
+              นโยบายวันหยุดนักขัตฤกษ์
+              <select id="cf-holiday-policy">
+                <option value="closed">ปิดทำการในวันหยุดราชการ</option>
+                <option value="weekend_hours">เปิดตามเวลาเสาร์-อาทิตย์</option>
+                <option value="open_24h">เปิดตลอด 24 ชม.</option>
+                <option value="custom">ใช้รอบพิเศษวันหยุด (day_of_week = 7)</option>
+              </select>
+            </label>
+          </div>
+          <div class="form-row">
+            <label>อาคาร / ชั้น <input type="text" id="cf-building" /></label>
+            <label>เบอร์ต่อภายใน <input type="text" id="cf-ext" /></label>
+            <label>เบอร์สายตรง <input type="text" id="cf-phone" /></label>
+          </div>
+          <label>คำพ้องความหมายที่ประชาชนมักพิมพ์ (คั่นด้วยจุลภาค ,) <input type="text" id="cf-aliases" placeholder="เช่น ทำฟัน, หมอฟัน, ถอนฟัน, ขูดหินปูน" /></label>
+          <label>หมายเหตุเพิ่มเติม <textarea id="cf-notes" rows="2"></textarea></label>
+          <div class="checkbox-row">
+            <label><input type="checkbox" id="cf-is24h" /> เปิดบริการ 24 ชั่วโมง</label>
+            <label><input type="checkbox" id="cf-verified" /> ✅ เจ้าหน้าที่ยืนยันความถูกต้องแล้ว</label>
+            <label><input type="checkbox" id="cf-active" checked /> เปิดใช้งาน</label>
+          </div>
+
+          <hr style="margin: 0.5rem 0; border: none; border-top: 1px solid var(--border);" />
+          <div class="section-inline-header">
+            <h4>🕒 ตารางเวลาทำการรายสัปดาห์</h4>
+            <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm btn-outline" id="btn-preset-weekday">⚡ เติม จ.–ศ. 08:00–16:00</button>
+              <button type="button" class="btn btn-sm btn-outline" id="btn-preset-split">⚡ เติม เช้า+บ่าย จ.–ศ.</button>
+              <button type="button" class="btn btn-sm btn-outline" id="btn-clear-slots">ล้างตาราง</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-add-slot">+ เพิ่มช่วงเวลา</button>
+            </div>
+          </div>
+          <div class="slot-header-labels">
+            <span>วัน</span>
+            <span>ชื่อรอบ</span>
+            <span>เวลาเปิด</span>
+            <span>เวลาปิด</span>
+            <span>ปิดรับบัตร</span>
+            <span></span>
+          </div>
+          <div id="cf-slots-container" class="slots-container"></div>
+
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline" data-close-modal="clinic-modal">ยกเลิก</button>
+            <button type="submit" class="btn btn-primary">บันทึกคลินิกและเวลาทำการ</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal: Create / Edit FAQ -->
+    <div id="faq-modal" class="modal hidden">
+      <div class="modal-backdrop" data-close-modal="faq-modal"></div>
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3 id="faq-modal-title">เพิ่ม / แก้ไข FAQ</h3>
+          <button class="btn-icon" data-close-modal="faq-modal">✕</button>
+        </div>
+        <form id="faq-form" class="stacked-form">
+          <input type="hidden" id="ff-id" />
+          <input type="hidden" id="ff-unanswered-id" />
+          <div class="form-row">
+            <label>
+              หมวดหมู่
+              <select id="ff-category">
+                <option value="hours">เวลาทำการ</option>
+                <option value="visiting">เวลาเยี่ยมไข้</option>
+                <option value="rights">สิทธิการรักษา</option>
+                <option value="documents">เอกสาร/ใบรับรองแพทย์</option>
+                <option value="contact">ติดต่อ/เบอร์โทร</option>
+                <option value="location">ที่ตั้ง/การเดินทาง</option>
+                <option value="general">ทั่วไป</option>
+              </select>
+            </label>
+            <label>
+              เชื่อมโยงคลินิก (ไม่บังคับ)
+              <select id="ff-clinic">
+                <option value="">ไม่ระบุ</option>
+              </select>
+            </label>
+          </div>
+          <label>คำถาม <input type="text" id="ff-question" required /></label>
+          <label>คำสำคัญสำหรับค้นหา (คั่นด้วยจุลภาค ,) <input type="text" id="ff-keywords" placeholder="เช่น เยี่ยมไข้, เวลาเยี่ยม, ตึกผู้ป่วยใน" /></label>
+          <label>คำตอบที่กระชับ ตรงประเด็น <textarea id="ff-answer" rows="5" required></textarea></label>
+          <div class="checkbox-row">
+            <label><input type="checkbox" id="ff-verified" checked /> ✅ ยืนยันข้อมูลแล้ว</label>
+            <label><input type="checkbox" id="ff-active" checked /> เปิดใช้งาน</label>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline" data-close-modal="faq-modal">ยกเลิก</button>
+            <button type="submit" class="btn btn-primary">บันทึก FAQ</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal: Add Quick Reply Template -->
+    <div id="template-modal" class="modal hidden">
+      <div class="modal-backdrop" data-close-modal="template-modal"></div>
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3>⚡ เพิ่มข้อความตอบด่วนสำหรับเจ้าหน้าที่</h3>
+          <button class="btn-icon" data-close-modal="template-modal">✕</button>
+        </div>
+        <form id="template-form" class="stacked-form">
+          <label>ชื่อปุ่มสั้นๆ <input type="text" id="tf-label" required maxlength="35" placeholder="เช่น 🕒 แจ้งเวลาเจาะเลือด" /></label>
+          <label>ข้อความเต็มที่จะส่งให้ผู้ป่วย <textarea id="tf-text" rows="4" required placeholder="พิมพ์ข้อความที่ใช้ตอบบ่อยๆ..."></textarea></label>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline" data-close-modal="template-modal">ยกเลิก</button>
+            <button type="submit" class="btn btn-primary">บันทึกข้อความด่วน</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <script src="/admin/app.js"></script>
+  </body>
+</html>

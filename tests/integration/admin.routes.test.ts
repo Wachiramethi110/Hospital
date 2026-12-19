@@ -1,0 +1,196 @@
+import { describe, expect, it, beforeEach, afterEach } from 'vitest';
+import { buildApp, type BuiltApp } from '../../src/app.js';
+import { loadEnv } from '../../src/config/env.js';
+import { createDatabase } from '../../src/db/index.js';
+
+describe('Admin REST API & Simulator (/admin/api/*)', () => {
+  let built: BuiltApp;
+  let sessionCookie: string;
+
+  beforeEach(async () => {
+    const env = loadEnv({
+      NODE_ENV: 'test',
+      DB_PATH: ':memory:',
+      ADMIN_USERNAME: 'admin',
+      ADMIN_PASSWORD: 'test-password-123',
+      SESSION_SECRET: 'test-session-secret-0123456789abcdef',
+      GEMINI_API_KEY: '',
+    });
+
+    built = await buildApp({
+      env,
+      db: createDatabase(':memory:', true),
+      logger: false,
+    });
+
+    const loginRes = await built.app.inject({
+      method: 'POST',
+      url: '/admin/api/login',
+      payload: { username: 'admin', password: 'test-password-123' },
+    });
+    expect(loginRes.statusCode).toBe(200);
+    const cookieHeader = loginRes.headers['set-cookie'];
+    sessionCookie = Array.isArray(cookieHeader) ? cookieHeader[0]! : String(cookieHeader);
+  });
+
+  afterEach(async () => {
+    await built.closeAll();
+    built.db.client.close();
+  });
+
+  it('protects admin routes with 401 when unauthenticated', async () => {
+    const res = await built.app.inject({
+      method: 'GET',
+      url: '/admin/api/overview',
+    });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it('serves /health and /ready endpoints cleanly', async () => {
+    const health = await built.app.inject({ method: 'GET', url: '/health' });
+    expect(health.statusCode).toBe(200);
+    expect(health.json().status).toBe('ok');
+
+    const ready = await built.app.inject({ method: 'GET', url: '/ready' });
+    expect(ready.statusCode).toBe(200);
+    expect(ready.json().database).toBe('ok');
+  });
+
+  it('supports Time-Travel simulation and live override reflection', async () => {
+    // 1) Simulate Monday 10:00 -> dental is OPEN
+    const simOpen = await built.app.inject({
+      method: 'POST',
+      url: '/admin/api/simulate',
+      headers: { cookie: sessionCookie },
+      payload: {
+        message: 'ตอนนี้ทำฟันเปิดไหม',
+        simulatedTime: '2026-12-21T10:00',
+      },
+    });
+    expect(simOpen.statusCode).toBe(200);
+    expect(simOpen.json().plan.plainText).toContain('เปิดให้บริการอยู่');
+
+    // 2) Add a special closure override for dental on 2026-12-21 via Admin API
+    const ovRes = await built.app.inject({
+      method: 'POST',
+      url: '/admin/api/overrides',
+      headers: { cookie: sessionCookie },
+      payload: {
+        clinic_id: 'dental',
+        date: '2026-12-21',
+        is_closed: true,
+        reason_th: 'ปิดล้างทำความสะอาดยูนิตทำฟัน',
+      },
+    });
+    expect(ovRes.statusCode).toBe(201);
+
+    // 3) Re-simulate immediately without restart -> dental is CLOSED with exact reason!
+    const simClosed = await built.app.inject({
+      method: 'POST',
+      url: '/admin/api/simulate',
+      headers: { cookie: sessionCookie },
+      payload: {
+        message: 'ตอนนี้ทำฟันเปิดไหม',
+        simulatedTime: '2026-12-21T10:00',
+      },
+    });
+    expect(simClosed.statusCode).toBe(200);
+    expect(simClosed.json().plan.plainText).toContain('ปิดล้างทำความสะอาดยูนิตทำฟัน');
+  });
+
+  it('converts an unanswered user query into a live searchable FAQ in 1 click', async () => {
+    // 1) Ask an unknown question -> logged to unanswered inbox
+    const simUnknown = await built.app.inject({
+      method: 'POST',
+      url: '/admin/api/simulate',
+      headers: { cookie: sessionCookie },
+      payload: { message: 'มีบริการรับบริจาคโลหิตวันไหนบ้าง' },
+    });
+    expect(simUnknown.statusCode).toBe(200);
+    expect(simUnknown.json().isUnanswered).toBe(true);
+    const logId = simUnknown.json().logId;
+
+    // 2) Convert unanswered log into verified FAQ
+    const convertRes = await built.app.inject({
+      method: 'POST',
+      url: `/admin/api/unanswered/${logId}/convert-faq`,
+      headers: { cookie: sessionCookie },
+      payload: {
+        category: 'general',
+        question_th: 'ธนาคารเลือดรับบริจาคโลหิตวันและเวลาใด?',
+        keywords: ['บริจาคโลหิต', 'บริจาคเลือด', 'ธนาคารเลือด'],
+        answer_th: 'ธนาคารเลือด รพ.กาฬสินธุ์ รับบริจาคโลหิตในวันและเวลาราชการ 08:30–16:00 น. โทร 043-810299 ครับ',
+      },
+    });
+    expect(convertRes.statusCode).toBe(201);
+
+    // 3) Ask the same question again -> immediately answered at Stage 2 FAQ!
+    const simAnswered = await built.app.inject({
+      method: 'POST',
+      url: '/admin/api/simulate',
+      headers: { cookie: sessionCookie },
+      payload: { message: 'บริจาคโลหิตได้วันไหนบ้างครับ' },
+    });
+    expect(simAnswered.statusCode).toBe(200);
+    expect(simAnswered.json().stage).toBe('STAGE_2_FAQ');
+    expect(simAnswered.json().plan.plainText).toContain('ธนาคารเลือด');
+  });
+
+  it('exports and restores full JSON backup cleanly', async () => {
+    const backupRes = await built.app.inject({
+      method: 'GET',
+      url: '/admin/api/backup',
+      headers: { cookie: sessionCookie },
+    });
+    expect(backupRes.statusCode).toBe(200);
+    const backup = backupRes.json();
+    expect(backup.version).toBe(1);
+    expect(backup.clinics.length).toBeGreaterThanOrEqual(10);
+
+    const restoreRes = await built.app.inject({
+      method: 'POST',
+      url: '/admin/api/restore',
+      headers: { cookie: sessionCookie },
+      payload: backup,
+    });
+    expect(restoreRes.statusCode).toBe(200);
+    expect(restoreRes.json()).toEqual({ ok: true });
+  });
+
+  it('supports 1-click clinic/FAQ verification and 24/7 runtime status endpoint', async () => {
+    const toggleClinic = await built.app.inject({
+      method: 'PATCH',
+      url: '/admin/api/clinics/dental/verify',
+      headers: { cookie: sessionCookie },
+      payload: {},
+    });
+    expect(toggleClinic.statusCode).toBe(200);
+    expect(toggleClinic.json().verified).toBe(true);
+
+    const verifyAllClinics = await built.app.inject({
+      method: 'POST',
+      url: '/admin/api/clinics/verify-all',
+      headers: { cookie: sessionCookie },
+      payload: {},
+    });
+    expect(verifyAllClinics.statusCode).toBe(200);
+    expect(verifyAllClinics.json().ok).toBe(true);
+
+    const verifyAllFaqs = await built.app.inject({
+      method: 'POST',
+      url: '/admin/api/faqs/verify-all',
+      headers: { cookie: sessionCookie },
+      payload: {},
+    });
+    expect(verifyAllFaqs.statusCode).toBe(200);
+    expect(verifyAllFaqs.json().ok).toBe(true);
+
+    const rt = await built.app.inject({
+      method: 'GET',
+      url: '/admin/api/runtime',
+      headers: { cookie: sessionCookie },
+    });
+    expect(rt.statusCode).toBe(200);
+    expect(typeof rt.json().supervisorActive).toBe('boolean');
+  });
+});
