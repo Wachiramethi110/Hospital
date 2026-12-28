@@ -883,7 +883,19 @@ export const adminApiPlugin: FastifyPluginAsync<AdminRouteDeps> = async (
       return { ok: true, session };
     });
 
-    // Backup & Restore JSON
+    // Backup, Restore & Database Optimization
+    protectedApp.get('/admin/api/db/stats', async () => deps.db.client.getStats());
+
+    protectedApp.post('/admin/api/db/optimize', async (request) => {
+      const body = (request.body as { vacuum?: boolean } | undefined) ?? {};
+      const report = deps.db.client.optimize({ vacuum: Boolean(body.vacuum) });
+      return {
+        ok: report.integrityOk && report.foreignKeyViolations === 0,
+        report,
+        stats: deps.db.client.getStats(),
+      };
+    });
+
     protectedApp.get('/admin/api/backup', async (_request, reply) => {
       const payload = deps.db.exportBackup();
       reply.header('Content-Disposition', 'attachment; filename="kalasin-hospital-bot-backup.json"');

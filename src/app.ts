@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -77,7 +78,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     reply.header(
       'Content-Security-Policy',
-      "default-src 'self'; img-src 'self' https://profile.line-scdn.net https://sprofile.line-scdn.net data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+      "default-src 'self'; img-src 'self' https://profile.line-scdn.net https://sprofile.line-scdn.net data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
     );
     return payload;
   });
@@ -91,16 +92,45 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   // Admin REST API
   await app.register(adminApiPlugin, { env, db, engine, ai, lineClient });
 
-  // Built-in Thai Admin Web UI static assets
-  const adminPublicDir = path.join(__dirname, 'public', 'admin');
-  await app.register(fastifyStatic, {
-    root: adminPublicDir,
-    prefix: '/admin/',
-    index: 'index.html',
-  });
+  // Next.js 15 Static Export Admin UI with Immutable Chunk Caching
+  const nextOutDir = path.resolve(process.cwd(), 'web', 'out');
+  const bundledAdminDir = path.join(__dirname, 'public', 'admin');
+  const adminPublicDir = fs.existsSync(path.join(nextOutDir, 'index.html'))
+    ? nextOutDir
+    : fs.existsSync(path.join(bundledAdminDir, 'index.html'))
+      ? bundledAdminDir
+      : null;
+
+  if (adminPublicDir) {
+    await app.register(fastifyStatic, {
+      root: adminPublicDir,
+      prefix: '/admin/',
+      index: 'index.html',
+      cacheControl: false,
+      setHeaders(res, filePath) {
+        const normalized = filePath.replace(/\\/g, '/');
+        if (normalized.includes('/_next/static/')) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (normalized.endsWith('.html')) {
+          res.setHeader('Cache-Control', 'no-cache');
+        } else {
+          res.setHeader('Cache-Control', 'public, max-age=3600');
+        }
+      },
+    });
+  } else {
+    app.get('/admin/', async (_req, reply) => {
+      reply.type('text/html; charset=utf-8');
+      return '<!doctype html><html lang="th"><head><meta charset="utf-8"><title>Kalasin Hospital Admin</title></head><body><p>Run <code>npm run build</code> to generate the Next.js Admin UI.</p></body></html>';
+    });
+  }
 
   app.get('/', async (_req, reply) => reply.redirect('/admin/'));
   app.get('/admin', async (_req, reply) => reply.redirect('/admin/'));
+  app.get('/favicon.ico', async (_req, reply) => {
+    reply.type('image/svg+xml').header('Cache-Control', 'public, max-age=86400');
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="8" fill="#14b8a6"/><path d="M6 16h4l3-7 6 14 3-7h4" stroke="#09090b" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  });
 
   // Periodic maintenance: dedup cleanup + PDPA retention + free daily backup (every 6 hours, unref'd)
   const runMaintenance = () => {
@@ -110,6 +140,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
       db.handover.pruneOldChats(env.CHAT_RETENTION_DAYS);
       if (env.DB_PATH !== ':memory:' && env.NODE_ENV !== 'test') {
         runDailyBackup(db, { retentionDays: env.BACKUP_RETENTION_DAYS });
+        db.client.optimize();
       }
     } catch {
       // ignore background cleanup error

@@ -1,6 +1,6 @@
-import { loadEnv } from '../src/config/env.js';
-import { runDailyBackup } from '../src/db/backup.js';
-import { createDatabase } from '../src/db/index.js';
+import { loadEnv } from '../../src/config/env.js';
+import { runDailyBackup } from '../../src/db/backup.js';
+import { createDatabase } from '../../src/db/index.js';
 
 const env = loadEnv();
 const db = createDatabase(env.DB_PATH, true);

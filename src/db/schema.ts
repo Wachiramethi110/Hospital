@@ -27,6 +27,9 @@ export function applySchema(db: DatabaseSync): void {
       updated_at TEXT NOT NULL
     );
 
+    CREATE INDEX IF NOT EXISTS idx_clinics_active_sort
+      ON clinics (is_active, sort_order, name_th);
+
     CREATE TABLE IF NOT EXISTS clinic_schedules (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       clinic_id TEXT NOT NULL REFERENCES clinics(id) ON DELETE CASCADE,
@@ -91,6 +94,12 @@ export function applySchema(db: DatabaseSync): void {
       updated_at TEXT NOT NULL
     );
 
+    CREATE INDEX IF NOT EXISTS idx_faqs_active_cat
+      ON faqs (is_active, category);
+
+    CREATE INDEX IF NOT EXISTS idx_faqs_verified
+      ON faqs (verified);
+
     CREATE TABLE IF NOT EXISTS processed_events (
       event_id TEXT PRIMARY KEY,
       received_at TEXT NOT NULL
@@ -137,6 +146,9 @@ export function applySchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_chat_sessions_mode
       ON chat_sessions (mode, last_message_at DESC);
 
+    CREATE INDEX IF NOT EXISTS idx_chat_sessions_last_msg
+      ON chat_sessions (last_message_at DESC);
+
     CREATE TABLE IF NOT EXISTS chat_messages (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id TEXT NOT NULL REFERENCES chat_sessions(user_id) ON DELETE CASCADE,
@@ -147,5 +159,11 @@ export function applySchema(db: DatabaseSync): void {
 
     CREATE INDEX IF NOT EXISTS idx_chat_messages_user
       ON chat_messages (user_id, id DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_chat_messages_sender_id
+      ON chat_messages (sender, id DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_chat_messages_created
+      ON chat_messages (created_at);
   `);
 }

@@ -1,13 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { messagingApi } from '@line/bot-sdk';
-import { loadEnv } from '../src/config/env.js';
-import { KALASIN_RICH_MENU_CONFIG } from '../src/line/rich-menu.config.js';
+import { loadEnv } from '../../src/config/env.js';
+import { KALASIN_RICH_MENU_CONFIG } from '../../src/line/rich-menu.config.js';
 
 /**
- * Deploy the 6-tile Rich Menu to LINE OA.
- * Usage:
- *   npm run line:richmenu -- --image ./path/to/richmenu-2500x1686.png
+ * Deploy the 6-tile Rich Menu to LINE OA (`npm run line:richmenu`).
  */
 async function main(): Promise<void> {
   const env = loadEnv();
@@ -26,7 +24,7 @@ async function main(): Promise<void> {
   if (!fs.existsSync(imagePath)) {
     console.error(
       `Rich Menu image not found at: ${imagePath}\n` +
-        'Usage: npm run line:richmenu -- --image ./assets/richmenu-kalasin.png',
+        'Usage: npm run line:richmenu -- --image ./assets/richmenu-kalasin.jpg',
     );
     process.exit(1);
   }
@@ -62,7 +60,6 @@ async function main(): Promise<void> {
   console.log('3/3 Setting as default Rich Menu for all users...');
   await client.setDefaultRichMenu(richMenuId);
 
-  // Clean up previous unused rich menus to keep LINE OA tidy
   try {
     const existing = await client.getRichMenuList();
     for (const old of existing.richmenus) {

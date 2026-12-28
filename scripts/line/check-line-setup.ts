@@ -1,5 +1,5 @@
 import { messagingApi } from '@line/bot-sdk';
-import { loadEnv } from '../src/config/env.js';
+import { loadEnv } from '../../src/config/env.js';
 
 async function main(): Promise<void> {
   const env = loadEnv();

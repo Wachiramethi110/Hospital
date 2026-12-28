@@ -2,19 +2,19 @@ import { spawn, execSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { messagingApi } from '@line/bot-sdk';
-import { loadEnv } from '../src/config/env.js';
+import { loadEnv } from '../../src/config/env.js';
 import {
   getRuntimeStatusFilePath,
   isWindowsAutostartInstalled,
   type RuntimeStatusPayload,
-} from '../src/config/runtime-status.js';
+} from '../../src/config/runtime-status.js';
 
 /**
  * 24/7 Zero-Cost Self-Healing Supervisor for Kalasin Hospital LINE OA Bot.
  * - Keeps Fastify Bot Server (`dist/server.js`) alive 24/7 with auto-restart.
  * - Keeps Cloudflare HTTPS Tunnel (`cloudflared`) alive 24/7.
  * - Automatically detects new `trycloudflare.com` (or Named Tunnel) URLs,
- *   waits for public HTTPS reachability, and auto-updates + verifies LINE OA Webhook!
+ *   waits for QUIC readiness, and auto-updates + verifies LINE OA Webhook!
  */
 
 const ROOT_DIR = process.cwd();
@@ -26,12 +26,16 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 
 const env = loadEnv();
 const PORT = env.PORT;
+const PG_PORT = 5432;
+const PG_BIN_DIR = 'C:\\Program Files\\PostgreSQL\\17\\bin';
+const PG_DATA_DIR = path.join(DATA_DIR, 'postgres17');
 const CF_METRICS_ADDR = '127.0.0.1:20249';
 const NAMED_TUNNEL_TOKEN = (process.env.CLOUDFLARE_TUNNEL_TOKEN || '').trim();
 const CONFIGURED_PUBLIC_URL = (process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
 
 let shuttingDown = false;
 let botProc: ChildProcess | null = null;
+let pgProc: ChildProcess | null = null;
 let tunnelProc: ChildProcess | null = null;
 let tunnelHealthFailures = 0;
 let syncingWebhook = false;
@@ -56,7 +60,6 @@ function log(msg: string): void {
   const line = `[${new Date().toISOString()}] ${msg}`;
   console.log(line);
   try {
-    // Rotate log if > 5 MB
     if (fs.existsSync(LOG_FILE) && fs.statSync(LOG_FILE).size > 5 * 1024 * 1024) {
       fs.renameSync(LOG_FILE, `${LOG_FILE}.1`);
     }
@@ -118,7 +121,6 @@ function cleanupPreviousSupervisorAndPort(): void {
     }
   }
 
-  // Free port 3000 on Windows if an orphan node process is holding it
   if (process.platform === 'win32') {
     try {
       const netstat = execSync(`netstat -ano | findstr :${PORT}`, { encoding: 'utf8' });
@@ -163,6 +165,52 @@ async function checkUrlOk(url: string, timeoutMs = 6000): Promise<boolean> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+function isTcpPortListening(port: number): boolean {
+  if (process.platform !== 'win32') return false;
+  try {
+    const out = execSync(`netstat -ano | findstr :${port}`, { encoding: 'utf8' });
+    return out.split(/\r?\n/).some((l) => l.includes('LISTENING'));
+  } catch {
+    return false;
+  }
+}
+
+function startPostgresIfAvailable(): void {
+  if (shuttingDown) return;
+  const postgresExe = path.join(PG_BIN_DIR, 'postgres.exe');
+  const pgConf = path.join(PG_DATA_DIR, 'postgresql.conf');
+  if (!fs.existsSync(postgresExe) || !fs.existsSync(pgConf)) return;
+  if (isTcpPortListening(PG_PORT)) {
+    log(`PostgreSQL 17 is already listening on localhost:${PG_PORT}`);
+    return;
+  }
+
+  // Remove stale postmaster.pid if previous hard reboot left one behind
+  const pidLock = path.join(PG_DATA_DIR, 'postmaster.pid');
+  if (fs.existsSync(pidLock) && !isTcpPortListening(PG_PORT)) {
+    try {
+      fs.unlinkSync(pidLock);
+    } catch {
+      // ignore
+    }
+  }
+
+  log(`Starting PostgreSQL 17 Server on localhost:${PG_PORT} (${PG_DATA_DIR})...`);
+  const child = spawn(postgresExe, ['-D', PG_DATA_DIR, '-p', String(PG_PORT), '-h', 'localhost'], {
+    cwd: ROOT_DIR,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  pgProc = child;
+
+  child.on('exit', (code, signal) => {
+    pgProc = null;
+    if (shuttingDown) return;
+    log(`PostgreSQL 17 exited (code=${code}, signal=${signal}). Restarting in 4s...`);
+    setTimeout(() => startPostgresIfAvailable(), 4000);
+  });
 }
 
 function startBotServer(isRestart = false): void {
@@ -213,14 +261,12 @@ async function syncLineWebhookWithRetry(publicBaseUrl: string): Promise<void> {
   saveStatus();
 
   try {
-    // Wait up to 15 seconds for cloudflared local QUIC readiness (avoids flaky local ISP DNS!)
     for (let attempt = 1; attempt <= 6; attempt++) {
       if (shuttingDown) return;
       const edgeReady = await checkUrlOk(`http://${CF_METRICS_ADDR}/ready`, 2500);
       if (edgeReady) break;
       await new Promise((r) => setTimeout(r, 2000));
     }
-    // Brief 2s buffer for Cloudflare global edge route registration
     await new Promise((r) => setTimeout(r, 2000));
 
     const freshEnv = loadEnv();
@@ -232,11 +278,11 @@ async function syncLineWebhookWithRetry(publicBaseUrl: string): Promise<void> {
 
     const client = new messagingApi.MessagingApiClient({ channelAccessToken: token });
     log(`Auto-updating LINE Webhook URL -> ${webhookEndpoint}`);
-    await client.setWebhookEndpoint({ endpoint: webhookEndpoint });
 
-    // Test & verify directly from LINE's servers (up to 4 attempts)
-    for (let i = 1; i <= 4; i++) {
+    for (let i = 1; i <= 6; i++) {
+      if (shuttingDown) return;
       try {
+        await client.setWebhookEndpoint({ endpoint: webhookEndpoint });
         const verifyRes = await client.testWebhookEndpoint({ endpoint: webhookEndpoint });
         if (verifyRes.success) {
           state.webhookVerified = true;
@@ -251,7 +297,7 @@ async function syncLineWebhookWithRetry(publicBaseUrl: string): Promise<void> {
       } catch (err) {
         state.lastError = err instanceof Error ? err.message : String(err);
       }
-      await new Promise((r) => setTimeout(r, 3000));
+      await new Promise((r) => setTimeout(r, 4000));
     }
 
     saveStatus();
@@ -324,7 +370,6 @@ async function runHealthWatchdog(): Promise<void> {
   if (shuttingDown) return;
   state.lastHealthCheckAt = new Date().toISOString();
 
-  // 1. Check local Bot Server
   const localOk = await checkUrlOk(`http://127.0.0.1:${PORT}/health`, 5000);
   if (!localOk && botProc) {
     log('Watchdog: Local Bot Server /health failed! Restarting Bot Server...');
@@ -335,7 +380,6 @@ async function runHealthWatchdog(): Promise<void> {
     }
   }
 
-  // 2. Check Cloudflare Tunnel QUIC connection via local cloudflared /ready metrics endpoint
   if (tunnelProc) {
     const edgeOk = await checkUrlOk(`http://${CF_METRICS_ADDR}/ready`, 4000);
     if (!edgeOk) {
@@ -390,6 +434,13 @@ function gracefulShutdown(signal: string): void {
       // ignore
     }
   }
+  if (pgProc) {
+    try {
+      pgProc.kill('SIGINT');
+    } catch {
+      // ignore
+    }
+  }
 
   setTimeout(() => process.exit(0), 800);
 }
@@ -397,15 +448,37 @@ function gracefulShutdown(signal: string): void {
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 
+function isPidAlive(pid: number): boolean {
+  if (!pid || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function main(): Promise<void> {
+  // Idempotent Watchdog Mode (--ensure): if supervisor & /health are already healthy, exit silently
+  if (process.argv.includes('--ensure')) {
+    let existingAlive = false;
+    if (fs.existsSync(PID_FILE)) {
+      const existingPid = Number(fs.readFileSync(PID_FILE, 'utf8').trim());
+      existingAlive = isPidAlive(existingPid);
+    }
+    if (existingAlive && (await checkUrlOk(`http://127.0.0.1:${PORT}/health`, 2500))) {
+      process.exit(0);
+    }
+  }
+
   log('=== Kalasin Hospital LINE Bot 24/7 Free Self-Healing Supervisor Starting ===');
   cleanupPreviousSupervisorAndPort();
   ensureBuilt();
   saveStatus();
 
+  startPostgresIfAvailable();
   startBotServer(false);
 
-  // Wait briefly for local server to bind port 3000 before opening tunnel
   for (let i = 0; i < 12; i++) {
     if (await checkUrlOk(`http://127.0.0.1:${PORT}/health`, 1500)) break;
     await new Promise((r) => setTimeout(r, 500));
@@ -413,7 +486,6 @@ async function main(): Promise<void> {
 
   startCloudflareTunnel(false);
 
-  // Run continuous self-healing watchdog every 45 seconds
   const timer = setInterval(() => {
     void runHealthWatchdog();
   }, 45_000);

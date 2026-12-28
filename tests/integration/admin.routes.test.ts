@@ -193,4 +193,27 @@ describe('Admin REST API & Simulator (/admin/api/*)', () => {
     expect(rt.statusCode).toBe(200);
     expect(typeof rt.json().supervisorActive).toBe('boolean');
   });
+
+  it('exposes database health stats and 1-click SQLite optimizer cleanly', async () => {
+    const statsRes = await built.app.inject({
+      method: 'GET',
+      url: '/admin/api/db/stats',
+      headers: { cookie: sessionCookie },
+    });
+    expect(statsRes.statusCode).toBe(200);
+    const stats = statsRes.json();
+    expect(stats.tableCounts.clinics).toBeGreaterThanOrEqual(10);
+    expect(stats.totalRows).toBeGreaterThan(50);
+
+    const optRes = await built.app.inject({
+      method: 'POST',
+      url: '/admin/api/db/optimize',
+      headers: { cookie: sessionCookie },
+      payload: { vacuum: false },
+    });
+    expect(optRes.statusCode).toBe(200);
+    expect(optRes.json().ok).toBe(true);
+    expect(optRes.json().report.integrityOk).toBe(true);
+    expect(optRes.json().report.foreignKeyViolations).toBe(0);
+  });
 });

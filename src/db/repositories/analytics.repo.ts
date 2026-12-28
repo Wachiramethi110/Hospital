@@ -153,42 +153,26 @@ export class AnalyticsRepository {
   }
 
   public getOverview(): AnalyticsOverview {
-    const total = (
-      this.client.db.prepare('SELECT COUNT(*) AS cnt FROM interaction_logs').get() as {
-        cnt: number;
-      }
-    ).cnt;
-
     const cutoff24h = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-    const last24h = (
-      this.client.db
-        .prepare('SELECT COUNT(*) AS cnt FROM interaction_logs WHERE created_at >= ?')
-        .get(cutoff24h) as { cnt: number }
-    ).cnt;
-
-    const unanswered = (
-      this.client.db
-        .prepare(
-          'SELECT COUNT(*) AS cnt FROM interaction_logs WHERE is_unanswered = 1 AND resolved_faq_id IS NULL',
-        )
-        .get() as { cnt: number }
-    ).cnt;
-
-    const helpfulYes = (
-      this.client.db
-        .prepare('SELECT COUNT(*) AS cnt FROM interaction_logs WHERE helpful = 1')
-        .get() as { cnt: number }
-    ).cnt;
-
-    const helpfulNo = (
-      this.client.db
-        .prepare('SELECT COUNT(*) AS cnt FROM interaction_logs WHERE helpful = 0')
-        .get() as { cnt: number }
-    ).cnt;
-
-    const avgRow = this.client.db
-      .prepare('SELECT COALESCE(AVG(latency_ms), 0) AS avg_ms FROM interaction_logs')
-      .get() as { avg_ms: number };
+    const agg = this.client.db
+      .prepare(
+        `SELECT
+           COUNT(*) AS total,
+           COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS last_24h,
+           COALESCE(SUM(CASE WHEN is_unanswered = 1 AND resolved_faq_id IS NULL THEN 1 ELSE 0 END), 0) AS unanswered,
+           COALESCE(SUM(CASE WHEN helpful = 1 THEN 1 ELSE 0 END), 0) AS helpful_yes,
+           COALESCE(SUM(CASE WHEN helpful = 0 THEN 1 ELSE 0 END), 0) AS helpful_no,
+           COALESCE(AVG(latency_ms), 0) AS avg_ms
+         FROM interaction_logs`,
+      )
+      .get(cutoff24h) as {
+      total: number;
+      last_24h: number;
+      unanswered: number;
+      helpful_yes: number;
+      helpful_no: number;
+      avg_ms: number;
+    };
 
     const stageRows = this.client.db
       .prepare('SELECT stage_used, COUNT(*) AS cnt FROM interaction_logs GROUP BY stage_used')
@@ -200,12 +184,12 @@ export class AnalyticsRepository {
     }
 
     return {
-      total_interactions: total,
-      last_24h_interactions: last24h,
-      unanswered_pending: unanswered,
-      helpful_yes: helpfulYes,
-      helpful_no: helpfulNo,
-      avg_latency_ms: Math.round(avgRow.avg_ms),
+      total_interactions: Number(agg.total || 0),
+      last_24h_interactions: Number(agg.last_24h || 0),
+      unanswered_pending: Number(agg.unanswered || 0),
+      helpful_yes: Number(agg.helpful_yes || 0),
+      helpful_no: Number(agg.helpful_no || 0),
+      avg_latency_ms: Math.round(Number(agg.avg_ms || 0)),
       by_stage: byStage,
     };
   }

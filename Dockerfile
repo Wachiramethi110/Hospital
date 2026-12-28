@@ -3,8 +3,11 @@ FROM node:22-alpine AS builder
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
+COPY web/package.json web/package-lock.json ./web/
+RUN npm --prefix web ci
 COPY tsconfig.json ./
 COPY src ./src
+COPY web ./web
 RUN npm run build
 
 FROM node:22-alpine AS runner
