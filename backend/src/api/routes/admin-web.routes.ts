@@ -73,6 +73,7 @@ export const adminRoutesPlugin: FastifyPluginAsync<ApiContext> = async (
     protectedApp.delete('/admin/api/faqs/:id', knowledgeCtrl.deleteFaq);
 
     protectedApp.get('/admin/api/unanswered', knowledgeCtrl.listUnanswered);
+    protectedApp.get('/admin/api/unanswered/pdpa-summary', knowledgeCtrl.listPdpaUnansweredSummary);
     protectedApp.post('/admin/api/unanswered/:id/convert-faq', knowledgeCtrl.convertUnansweredToFaq);
     protectedApp.delete('/admin/api/unanswered/:id', knowledgeCtrl.dismissUnanswered);
 

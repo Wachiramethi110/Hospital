@@ -147,4 +147,38 @@ export class KnowledgeIndex {
     hits.sort((a, bHit) => bHit.score - a.score);
     return hits.slice(0, limit);
   }
+
+  /**
+   * Keyword Scoring Context Selector (Top 5–10 อันดับแรก)
+   * คัดกรองเฉพาะข้อมูลคำถาม-คำตอบและคลินิกที่เกี่ยวข้องกับข้อความผู้ป่วยมากที่สุด
+   * เพื่อส่งเป็น Grounded Context กระชับและประหยัด Token ให้ Google Gemini
+   */
+  public selectTopGroundedContext(rawQuery: string, topK = 8): {
+    hits: FaqSearchHit[];
+    formattedContextText: string;
+  } {
+    const safeLimit = Math.min(10, Math.max(5, topK));
+    const hits = this.searchFaqs(rawQuery, safeLimit);
+
+    if (hits.length === 0) {
+      // กรณีไม่มีคำพ้องตรงกับ FAQ เลย (เช่น ผู้ป่วยพิมพ์เล่าอาการ) ส่งสรุปหมวดหลัก 5 หมวดพื้นฐานเป็นสมอยึดไม่ให้ AI เดาข้อมูลเอง
+      const fallbackFaqs = this.faqDocs.slice(0, 5).map((d) => d.faq);
+      const fallbackText = fallbackFaqs
+        .map(
+          (f) =>
+            `[faq:${f.id}] คำถาม: ${f.question_th}\nคำตอบอ้างอิง: ${f.answer_th}`,
+        )
+        .join('\n\n');
+      return { hits: [], formattedContextText: fallbackText };
+    }
+
+    const formattedContextText = hits
+      .map(
+        (h, idx) =>
+          `#${idx + 1} [faq:${h.faq.id} | คะแนนความเกี่ยวข้อง: ${h.score}]\nคำถาม: ${h.faq.question_th}\nคีย์เวิร์ด: ${h.faq.keywords.slice(0, 10).join(', ')}\nคำตอบอ้างอิง: ${h.faq.answer_th}`,
+      )
+      .join('\n\n');
+
+    return { hits, formattedContextText };
+  }
 }

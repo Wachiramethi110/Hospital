@@ -129,6 +129,20 @@ export function applySchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_interaction_logs_unanswered
       ON interaction_logs (is_unanswered, resolved_faq_id);
 
+    CREATE TABLE IF NOT EXISTS unanswered_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sanitized_query TEXT NOT NULL,
+      source_stage TEXT NOT NULL DEFAULT 'AI_UNKNOWN',
+      occurrence_count INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'OPEN',
+      resolved_faq_id INTEGER REFERENCES faqs(id) ON DELETE SET NULL,
+      first_seen_at TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_unanswered_logs_status
+      ON unanswered_logs (status, occurrence_count DESC, last_seen_at DESC);
+
     CREATE TABLE IF NOT EXISTS chat_sessions (
       user_id TEXT PRIMARY KEY,
       display_name TEXT NOT NULL DEFAULT '',

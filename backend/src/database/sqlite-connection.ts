@@ -13,6 +13,7 @@ const ALL_TABLES = [
   'faqs',
   'processed_events',
   'interaction_logs',
+  'unanswered_logs',
   'chat_sessions',
   'chat_messages',
 ] as const;

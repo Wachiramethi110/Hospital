@@ -1,6 +1,7 @@
 import type { DatabaseContext } from '../database/index.js';
 import type { AnnouncementRecord, PipelineStage } from '../database/database-types.js';
 import type { AiResponder } from './ai-assistant/gemini-ai-helper.js';
+import { stripUnknownTag } from './ai-assistant/gemini-ai-helper.js';
 import {
   detectEmergency,
   detectPdpaSensitiveData,
@@ -114,8 +115,9 @@ export class HybridBotEngine {
         kind: 'EMERGENCY',
         plainText: [
           '🚨 แจ้งเตือนภาวะฉุกเฉิน!',
-          `หากมีอาการรุนแรง (${emergency.matchedKeywords.join(', ')}) กรุณาโทร 1669 เรียกรถพยาบาลฉุกเฉินทันที`,
+          `หากมีอาการรุนแรง (${emergency.matchedKeywords.join(', ')}) กรุณาโทร 1669 เรียกรถพยาบาลฉุกเฉินทันที อย่ารอคำตอบในแชท`,
           `ห้องอุบัติเหตุและฉุกเฉิน (ER) ${profile.hospital_name} เปิดให้บริการตลอด 24 ชั่วโมง ทุกวันไม่เว้นวันหยุด`,
+          '💡 คำแนะนำเพื่อทีมแพทย์ฉุกเฉิน: ระหว่างรอรถพยาบาล งดให้น้ำหรืออาหารทางปาก และเตรียมบัตรประชาชนพร้อมซองยาประจำตัวของผู้ป่วยมาแจ้งแพทย์ห้องฉุกเฉิน',
           `โทรโรงพยาบาล: ${profile.main_phone}`,
         ].join('\n'),
         profile,
@@ -266,7 +268,9 @@ export class HybridBotEngine {
       );
     }
 
-    // STAGE 3: Strictly Grounded Gemini AI Synthesizer (with Circuit Breaker + Timeout)
+    // STAGE 3: Strictly Grounded Gemini AI Synthesizer (Top 8 Keyword Scoring + Isan Support + [UNKNOWN] Active Learning)
+    let aiMarkedUnknown = false;
+    let aiCleanFallbackMessage = '';
     if (this.ai.isConfigured()) {
       const todaySnapshot = this.scheduleEngine.evaluateHospitalSnapshot(now, now.date, 'NOW');
       const liveSummary = this.buildCompactLiveContext(todaySnapshot, clinics);
@@ -274,10 +278,8 @@ export class HybridBotEngine {
       const annText = announcements
         .map((a) => `- [${a.severity.toUpperCase()}] ${a.title_th}: ${a.body_th} (${a.start_date} ถึง ${a.end_date})`)
         .join('\n');
-      const faqsContext = faqHits
-        .slice(0, 4)
-        .map((h) => `[faq:${h.faq.id}] ถาม: ${h.faq.question_th}\nตอบ: ${h.faq.answer_th}`)
-        .join('\n\n');
+      const { formattedContextText: faqsContext } =
+        this.knowledgeIndex.selectTopGroundedContext(queryText, 8);
 
       const aiRes = await this.ai.answerGrounded({
         userQuery: queryText,
@@ -296,51 +298,69 @@ export class HybridBotEngine {
         availableClinicIds: clinics.map((c) => c.id),
       });
 
-      if (aiRes && aiRes.confidence >= AI_MIN_ACCEPTABLE_CONFIDENCE && !aiRes.needsHumanHandover) {
-        const relatedClinic = aiRes.relatedClinicId
-          ? this.db.clinics.getById(aiRes.relatedClinicId)
-          : null;
-        const quickReplies: QuickReplyChip[] = aiRes.suggestedFollowups
-          .slice(0, 2)
-          .map((q) => ({ label: q.slice(0, 20), type: 'message', text: q }));
-        quickReplies.push(...this.defaultQuickReplies().slice(0, 2));
-
-        const plan: BotReplyPlan = {
-          kind: 'AI_ANSWER',
-          plainText: aiRes.answer,
-          profile,
-          now,
-          announcements,
-          relatedClinic,
-          aiConfidence: aiRes.confidence,
-          needsHumanHandover: false,
-          quickReplies,
-        };
-
-        return this.finalize(
-          input,
-          queryText,
-          'STAGE_3_AI',
-          'AI_GROUNDED_ANSWER',
-          Number(aiRes.confidence.toFixed(2)),
-          false,
-          startedAt,
-          plan,
+      if (aiRes) {
+        const { hasUnknownTag, cleanAnswer } = stripUnknownTag(aiRes.answer);
+        const isUnknown = Boolean(
+          aiRes.isUnknown ||
+            hasUnknownTag ||
+            aiRes.confidence < AI_MIN_ACCEPTABLE_CONFIDENCE ||
+            aiRes.needsHumanHandover,
         );
+
+        if (!isUnknown && cleanAnswer) {
+          const relatedClinic = aiRes.relatedClinicId
+            ? this.db.clinics.getById(aiRes.relatedClinicId)
+            : null;
+          const quickReplies: QuickReplyChip[] = aiRes.suggestedFollowups
+            .slice(0, 2)
+            .map((q) => ({ label: q.slice(0, 20), type: 'message', text: q }));
+          quickReplies.push(...this.defaultQuickReplies().slice(0, 2));
+
+          const plan: BotReplyPlan = {
+            kind: 'AI_ANSWER',
+            plainText: cleanAnswer,
+            profile,
+            now,
+            announcements,
+            relatedClinic,
+            aiConfidence: aiRes.confidence,
+            needsHumanHandover: false,
+            quickReplies,
+          };
+
+          return this.finalize(
+            input,
+            queryText,
+            'STAGE_3_AI',
+            'AI_GROUNDED_ANSWER',
+            Number(aiRes.confidence.toFixed(2)),
+            false,
+            startedAt,
+            plan,
+          );
+        }
+
+        // AI ติดแท็ก [UNKNOWN] -> ตัดแท็กออกแล้วส่งเข้าขั้นตอนที่ 4 บันทึกลง unanswered_logs แบบไร้ข้อมูลส่วนบุคคล
+        aiMarkedUnknown = true;
+        aiCleanFallbackMessage = cleanAnswer;
       }
     }
 
-    // SAFE FALLBACK: Never hallucinate — offer top near-match FAQ (if any) + direct PR contact + log for staff
+    // SAFE FALLBACK & ACTIVE LEARNING LOOP (บันทึกเฉพาะข้อความคำถามที่ตอบไม่ได้ลง unanswered_logs ตามหลัก PDPA)
     const announcements = this.db.knowledge.getActiveAnnouncementsForDate(now.date);
     const nearMatchHint =
       topFaq && topFaq.score >= 1.2
         ? `\n\nหรือคุณอาจหมายถึง: "${topFaq.faq.question_th}"`
         : '';
 
+    const fallbackLead =
+      aiMarkedUnknown && aiCleanFallbackMessage
+        ? aiCleanFallbackMessage
+        : `สวัสดีค่ะ ขอบคุณที่ติดต่อ${profile.hospital_name} ขออภัยที่ระบบยังไม่พบคำตอบที่ตรงกับคำถามนี้โดยตรง`;
+
     const fallbackText = [
-      `สวัสดีค่ะ ขอบคุณที่ติดต่อ${profile.hospital_name} ขออภัยที่ระบบยังไม่พบคำตอบที่ตรงกับคำถามนี้โดยตรง`,
-      'กรุณาเลือกหัวข้อจากเมนูด้านล่าง หรือพิมพ์คำถามเกี่ยวกับบริการทั่วไป เช่น ตารางคลินิก นัดหมาย ห้องบัตร สิทธิรักษา ห้องยา แล็บ หรือเบอร์ติดต่อ',
-      `📞 สอบถามประชาสัมพันธ์: ${profile.main_phone} (คลินิกนอกเวลา SMC ต่อ 2812)`,
+      fallbackLead,
+      `📞 สอบถามประชาสัมพันธ์โดยตรง: ${profile.main_phone} (คลินิกนอกเวลา SMC ต่อ 2812)`,
       `🔒 ขณะนี้ระบบให้ข้อมูลบริการทั่วไปเท่านั้น กรุณาอย่าส่งเลขบัตรประชาชน HN หรือข้อมูลสุขภาพส่วนบุคคลในห้องแชท หากฉุกเฉินโทร ${profile.emergency_phone}` +
         nearMatchHint,
     ].join('\n');
@@ -374,7 +394,7 @@ export class HybridBotEngine {
       input,
       queryText,
       'FALLBACK',
-      'UNANSWERED_FALLBACK',
+      aiMarkedUnknown ? 'AI_UNKNOWN_LOGGED' : 'UNANSWERED_FALLBACK',
       0.2,
       true,
       startedAt,

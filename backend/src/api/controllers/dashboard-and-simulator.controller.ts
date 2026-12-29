@@ -36,6 +36,7 @@ export class DashboardController {
       status: {
         lineConfigured: this.ctx.lineClient.isConfigured(),
         aiConfigured: this.ctx.ai.isConfigured(),
+        aiModel: this.ctx.ai.getActiveModel?.() ?? null,
         aiCircuitBreaker: this.ctx.ai.getCircuitStatus(),
       },
       counts: {

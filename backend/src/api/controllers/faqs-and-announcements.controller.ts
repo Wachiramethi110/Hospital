@@ -112,10 +112,24 @@ export class KnowledgeController {
     return { ok: true };
   };
 
-  // ─── Unanswered Queries Inbox ───────────────────────────────────────────────
+  // ─── Unanswered Queries Inbox (Active Learning Loop & PDPA) ────────────────
 
-  /** GET /admin/api/unanswered — รายการคำถามจากผู้ป่วยที่บอทยังไม่แน่ใจ */
-  public listUnanswered = async () => this.ctx.db.analytics.listUnanswered(100);
+  /** GET /admin/api/unanswered — รายการคำถามที่บอท/AI ติดแท็ก [UNKNOWN] พร้อมนับความถี่ซ้ำ */
+  public listUnanswered = async () => {
+    const logs = this.ctx.db.analytics.listUnanswered(100);
+    const pdpaSummary = this.ctx.db.analytics.listPdpaUnansweredLogs(200);
+    const countMap = new Map(
+      pdpaSummary.map((item) => [item.sanitized_query.toLowerCase(), item.occurrence_count]),
+    );
+    return logs.map((l) => ({
+      ...l,
+      occurrence_count: countMap.get(l.query_text.toLowerCase()) ?? 1,
+    }));
+  };
+
+  /** GET /admin/api/unanswered/pdpa-summary — ตาราง unanswered_logs ล้วน (ไร้ userId 100%) */
+  public listPdpaUnansweredSummary = async () =>
+    this.ctx.db.analytics.listPdpaUnansweredLogs(100);
 
   /** POST /admin/api/unanswered/:id/convert-faq — แปลงคำถามค้างเป็น FAQ ที่พร้อมค้นหาทันที */
   public convertUnansweredToFaq = async (request: FastifyRequest, reply: FastifyReply) => {

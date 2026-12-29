@@ -6,12 +6,15 @@ import {
   Activity,
   BookOpen,
   Building2,
+  ChevronDown,
   Command,
   LayoutDashboard,
   LogOut,
   Menu,
   MessageSquare,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Search,
   Settings,
   Sun,
@@ -61,16 +64,64 @@ interface IncomingAlert {
   urgent: boolean;
 }
 
-const NAV_ITEMS: Array<{
+interface NavSubItem {
+  subTab: string;
+  label: string;
+  badgeType?: 'waiting' | 'unread' | 'unanswered';
+}
+
+interface NavMenuItem {
   id: WorkspaceId;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-}> = [
+  defaultSubTab?: string;
+  children?: NavSubItem[];
+}
+
+const NAV_ITEMS: NavMenuItem[] = [
   { id: 'overview', label: 'ภาพรวมระบบ', icon: LayoutDashboard },
-  { id: 'livechat', label: 'ศูนย์แชทสด', icon: MessageSquare },
-  { id: 'clinics', label: 'คลินิก & วันหยุด', icon: Building2 },
-  { id: 'knowledge', label: 'คลังความรู้ FAQ', icon: BookOpen },
-  { id: 'system', label: 'ทดสอบ & ตั้งค่า', icon: Settings },
+  {
+    id: 'livechat',
+    label: 'ศูนย์แชทสด',
+    icon: MessageSquare,
+    defaultSubTab: 'all',
+    children: [
+      { subTab: 'all', label: 'แชทผู้ป่วยทั้งหมด' },
+      { subTab: 'human', label: 'รอเจ้าหน้าที่ตอบ', badgeType: 'waiting' },
+      { subTab: 'unread', label: 'ข้อความยังไม่อ่าน', badgeType: 'unread' },
+    ],
+  },
+  {
+    id: 'clinics',
+    label: 'คลินิก & วันหยุด',
+    icon: Building2,
+    defaultSubTab: 'clinics',
+    children: [
+      { subTab: 'clinics', label: 'รายชื่อคลินิก & เวลาเปิด' },
+      { subTab: 'holidays', label: 'วันหยุดราชการ & ปิดพิเศษ' },
+      { subTab: 'announcements', label: 'ประกาศแจ้งเตือนผู้ป่วย' },
+    ],
+  },
+  {
+    id: 'knowledge',
+    label: 'คลังความรู้ FAQ',
+    icon: BookOpen,
+    defaultSubTab: 'faqs',
+    children: [
+      { subTab: 'faqs', label: 'คลัง FAQ 27 หมวดบริการ' },
+      { subTab: 'inbox', label: 'คำถามรอนำเข้า (PDPA)', badgeType: 'unanswered' },
+    ],
+  },
+  {
+    id: 'system',
+    label: 'ทดสอบ & ตั้งค่า',
+    icon: Settings,
+    defaultSubTab: 'simulator',
+    children: [
+      { subTab: 'simulator', label: 'จำลองแชท LINE Simulator' },
+      { subTab: 'settings', label: 'ตั้งค่า รพ. & ฐานข้อมูล' },
+    ],
+  },
 ];
 
 export default function AdminControlCenterPage() {
@@ -81,7 +132,15 @@ export default function AdminControlCenterPage() {
 
   const [workspace, setWorkspace] = useState<WorkspaceId>('overview');
   const [subTab, setSubTab] = useState<string | undefined>(undefined);
+  const [expandedMenus, setExpandedMenus] = useState<Record<string, boolean>>({
+    livechat: true,
+    clinics: false,
+    knowledge: false,
+    system: false,
+  });
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
 
   // Shared Data
@@ -97,6 +156,7 @@ export default function AdminControlCenterPage() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [incomingAlert, setIncomingAlert] = useState<IncomingAlert | null>(null);
 
+  const headerDropdownRef = useRef<HTMLDivElement>(null);
   const lastSeenUserMsgIdRef = useRef<number | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const soundEnabledRef = useRef(soundEnabled);
@@ -108,7 +168,7 @@ export default function AdminControlCenterPage() {
     toastTimerRef.current = setTimeout(() => setToastMsg(null), 3200);
   }, []);
 
-  // Theme Sync
+  // Theme & Hash Sync
   useEffect(() => {
     const savedTheme = localStorage.getItem('klsh_theme');
     const dark = savedTheme ? savedTheme === 'dark' : true;
@@ -118,11 +178,27 @@ export default function AdminControlCenterPage() {
     const savedSound = localStorage.getItem('klsh_sound');
     if (savedSound === 'off') setSoundEnabled(false);
 
+    const savedSidebar = localStorage.getItem('klsh_sidebar_collapsed');
+    if (savedSidebar === '1') setSidebarCollapsed(true);
+
     const hash = window.location.hash.replace('#', '') as WorkspaceId;
     if (['overview', 'livechat', 'clinics', 'knowledge', 'system'].includes(hash)) {
       setWorkspace(hash);
+      setExpandedMenus((prev) => ({ ...prev, [hash]: true }));
     }
   }, []);
+
+  // Close top header menu dropdown on outside click
+  useEffect(() => {
+    if (!headerMenuOpen) return;
+    function onDocClick(e: MouseEvent) {
+      if (headerDropdownRef.current && !headerDropdownRef.current.contains(e.target as Node)) {
+        setHeaderMenuOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [headerMenuOpen]);
 
   const toggleTheme = useCallback(() => {
     setIsDark((prev) => {
@@ -142,10 +218,21 @@ export default function AdminControlCenterPage() {
     });
   }, []);
 
+  const toggleSidebarCollapsed = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      localStorage.setItem('klsh_sidebar_collapsed', next ? '1' : '0');
+      return next;
+    });
+  }, []);
+
   const navigateTo = useCallback((ws: WorkspaceId, sub?: string) => {
+    const item = NAV_ITEMS.find((n) => n.id === ws);
     setWorkspace(ws);
-    setSubTab(sub);
+    setSubTab(sub ?? item?.defaultSubTab);
+    setExpandedMenus((prev) => ({ ...prev, [ws]: true }));
     setMobileMenuOpen(false);
+    setHeaderMenuOpen(false);
     if (typeof window !== 'undefined') {
       window.history.replaceState(null, '', `#${ws}`);
     }
@@ -345,6 +432,16 @@ export default function AdminControlCenterPage() {
   const unansweredBadge = overview?.analytics.unanswered_pending ?? 0;
   const chatBadge = totalUnread > 0 ? totalUnread : waitingCount;
   const currentNav = NAV_ITEMS.find((n) => n.id === workspace) || NAV_ITEMS[0]!;
+  const currentSubItem = currentNav.children?.find(
+    (c) => c.subTab === (subTab ?? currentNav.defaultSubTab),
+  );
+
+  function getSubBadge(badgeType?: NavSubItem['badgeType']): number {
+    if (badgeType === 'waiting') return waitingCount;
+    if (badgeType === 'unread') return totalUnread;
+    if (badgeType === 'unanswered') return unansweredBadge;
+    return 0;
+  }
 
   return (
     <div className="flex min-h-screen bg-zinc-50 text-zinc-900 dark:bg-[#09090b] dark:text-zinc-100">
@@ -356,24 +453,28 @@ export default function AdminControlCenterPage() {
         />
       )}
 
-      {/* Comfortable, Uncluttered Sidebar */}
+      {/* Collapsible Sidebar with Dropdown Menus */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-[268px] shrink-0 flex-col justify-between border-r border-zinc-200/80 bg-white px-4 py-5 transition-transform duration-200 lg:static lg:translate-x-0 dark:border-white/[0.08] dark:bg-[#0d0e12] ${
-          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
+        className={`fixed inset-y-0 left-0 z-40 flex shrink-0 flex-col justify-between border-r border-zinc-200/80 bg-white transition-all duration-200 lg:static dark:border-white/[0.08] dark:bg-[#0d0e12] ${
+          mobileMenuOpen ? 'w-[272px] translate-x-0 px-4 py-5' : '-translate-x-full'
+        } ${
+          sidebarCollapsed
+            ? 'lg:w-0 lg:overflow-hidden lg:border-r-0 lg:px-0 lg:py-0 lg:opacity-0'
+            : 'lg:w-[272px] lg:translate-x-0 lg:px-4 lg:py-5 lg:opacity-100'
         }`}
       >
-        <div>
+        <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
           {/* Brand */}
-          <div className="mb-7 flex items-center justify-between px-2">
+          <div className="mb-6 flex items-center justify-between px-2">
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-600 text-white shadow-xs dark:bg-teal-500 dark:text-zinc-950">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-600 text-white shadow-xs dark:bg-teal-500 dark:text-zinc-950">
                 <Activity className="h-5 w-5 stroke-[2.4]" />
               </div>
-              <div>
-                <div className="text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
+              <div className="min-w-0">
+                <div className="truncate text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
                   รพ.กาฬสินธุ์
                 </div>
-                <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                <div className="truncate text-xs font-medium text-zinc-500 dark:text-zinc-400">
                   ระบบจัดการ LINE OA
                 </div>
               </div>
@@ -387,11 +488,13 @@ export default function AdminControlCenterPage() {
             </button>
           </div>
 
-          {/* 5 Clear Workspaces */}
+          {/* 5 Workspaces with Expandable Dropdown Sub-Menus */}
           <nav className="space-y-1.5">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = workspace === item.id;
+              const hasChildren = Boolean(item.children && item.children.length > 0);
+              const isExpanded = Boolean(expandedMenus[item.id]);
               const badge =
                 item.id === 'livechat'
                   ? chatBadge
@@ -400,44 +503,110 @@ export default function AdminControlCenterPage() {
                     : 0;
 
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => navigateTo(item.id)}
-                  className={`pressable flex w-full items-center justify-between rounded-xl px-3.5 py-3 text-left text-[15px] font-medium transition-colors ${
-                    active
-                      ? 'bg-teal-500/12 font-semibold text-teal-700 dark:bg-teal-500/16 dark:text-teal-300'
-                      : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-white/[0.05] dark:hover:text-white'
-                  }`}
-                >
-                  <span className="flex items-center gap-3">
-                    <Icon
-                      className={`h-5 w-5 ${
-                        active ? 'text-teal-600 dark:text-teal-400' : 'text-zinc-400'
-                      }`}
-                    />
-                    <span>{item.label}</span>
-                  </span>
-
-                  {badge > 0 && (
-                    <span
-                      className={`tabular-nums rounded-full px-2 py-0.5 text-xs font-bold ${
-                        item.id === 'livechat' && totalUnread > 0
-                          ? 'bg-rose-500 text-white'
-                          : 'bg-amber-500 text-zinc-950'
-                      }`}
+                <div key={item.id} className="space-y-1">
+                  <div
+                    className={`flex items-center rounded-xl transition-colors ${
+                      active
+                        ? 'bg-teal-500/12 text-teal-700 dark:bg-teal-500/16 dark:text-teal-300'
+                        : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-white/[0.05] dark:hover:text-white'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (hasChildren && active) {
+                          setExpandedMenus((prev) => ({ ...prev, [item.id]: !prev[item.id] }));
+                        } else {
+                          navigateTo(item.id);
+                        }
+                      }}
+                      className="pressable flex min-w-0 flex-1 items-center justify-between px-3.5 py-2.5 text-left text-[15px] font-medium"
                     >
-                      {badge}
-                    </span>
+                      <span className="flex min-w-0 items-center gap-3">
+                        <Icon
+                          className={`h-5 w-5 shrink-0 ${
+                            active ? 'text-teal-600 dark:text-teal-400' : 'text-zinc-400'
+                          }`}
+                        />
+                        <span className={`truncate ${active ? 'font-semibold' : ''}`}>
+                          {item.label}
+                        </span>
+                      </span>
+
+                      {badge > 0 && (
+                        <span
+                          className={`tabular-nums ml-2 shrink-0 rounded-full px-2 py-0.5 text-xs font-bold ${
+                            item.id === 'livechat' && totalUnread > 0
+                              ? 'bg-rose-500 text-white'
+                              : 'bg-amber-500 text-zinc-950'
+                          }`}
+                        >
+                          {badge}
+                        </span>
+                      )}
+                    </button>
+
+                    {hasChildren && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedMenus((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
+                        }
+                        aria-label={`เปิด-ปิดเมนูย่อย ${item.label}`}
+                        className="mr-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-black/5 hover:text-zinc-700 dark:hover:bg-white/10 dark:hover:text-zinc-200"
+                      >
+                        <ChevronDown
+                          className={`h-4 w-4 transition-transform duration-200 ${
+                            isExpanded ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Dropdown Children */}
+                  {hasChildren && isExpanded && (
+                    <div className="ml-5 space-y-0.5 border-l-2 border-zinc-200/80 pl-3 dark:border-white/[0.08]">
+                      {item.children!.map((child) => {
+                        const isChildActive =
+                          active && (subTab ?? item.defaultSubTab) === child.subTab;
+                        const childBadge = getSubBadge(child.badgeType);
+                        return (
+                          <button
+                            key={child.subTab}
+                            type="button"
+                            onClick={() => navigateTo(item.id, child.subTab)}
+                            className={`pressable flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                              isChildActive
+                                ? 'bg-teal-500/10 font-semibold text-teal-700 dark:bg-teal-500/14 dark:text-teal-300'
+                                : 'text-zinc-500 hover:bg-zinc-100/80 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/[0.05] dark:hover:text-zinc-100'
+                            }`}
+                          >
+                            <span className="truncate">{child.label}</span>
+                            {childBadge > 0 && (
+                              <span
+                                className={`tabular-nums ml-2 rounded-full px-1.5 py-0.5 text-[11px] font-bold ${
+                                  child.badgeType === 'unread'
+                                    ? 'bg-rose-500 text-white'
+                                    : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                                }`}
+                              >
+                                {childBadge}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
-                </button>
+                </div>
               );
             })}
           </nav>
         </div>
 
         {/* Sidebar Footer */}
-        <div className="space-y-3 border-t border-zinc-100 pt-4 dark:border-white/[0.07]">
+        <div className="mt-4 space-y-3 border-t border-zinc-100 pt-4 dark:border-white/[0.07]">
           <div className="rounded-xl bg-zinc-50 px-3.5 py-2.5 dark:bg-white/[0.03]">
             <div className="text-xs text-zinc-500 dark:text-zinc-400">เวลาประเทศไทย</div>
             <div className="tabular-nums mt-0.5 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
@@ -478,32 +647,128 @@ export default function AdminControlCenterPage() {
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top Clean Header */}
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-zinc-200/80 bg-white/90 px-5 backdrop-blur-md sm:px-7 dark:border-white/[0.08] dark:bg-[#09090b]/90">
-          <div className="flex items-center gap-3.5">
+        {/* Top Clean Header with Quick Dropdown Menu & Sidebar Collapse */}
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-zinc-200/80 bg-white/95 px-4 backdrop-blur-md sm:px-6 dark:border-white/[0.08] dark:bg-[#09090b]/95">
+          <div className="flex items-center gap-2.5">
+            {/* Mobile Hamburger */}
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 text-zinc-600 lg:hidden dark:border-white/10 dark:text-zinc-300"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-200 text-zinc-600 lg:hidden dark:border-white/10 dark:text-zinc-300"
+              title="เปิดเมนู"
             >
-              <Menu className="h-5 w-5" />
+              <Menu className="h-4.5 w-4.5" />
             </button>
 
-            <h1 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
-              {currentNav.label}
-            </h1>
+            {/* Desktop Collapse/Expand Sidebar Button */}
+            <button
+              type="button"
+              onClick={toggleSidebarCollapsed}
+              title={sidebarCollapsed ? 'แสดงแถบเมนูด้านซ้าย' : 'ซ่อนแถบเมนูด้านซ้ายเพื่อเพิ่มพื้นที่อ่าน'}
+              className="pressable hidden h-9 w-9 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 lg:inline-flex dark:border-white/[0.09] dark:bg-[#111216] dark:text-zinc-300 dark:hover:bg-white/[0.06] dark:hover:text-white"
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="h-4.5 w-4.5 text-teal-600 dark:text-teal-400" />
+              ) : (
+                <PanelLeftClose className="h-4.5 w-4.5" />
+              )}
+            </button>
 
-            <span className="hidden items-center gap-2 rounded-full bg-emerald-500/12 px-3 py-1 text-xs font-semibold text-emerald-700 sm:inline-flex dark:bg-emerald-500/15 dark:text-emerald-400">
+            {/* Topbar Quick Workspace Dropdown Menu */}
+            <div ref={headerDropdownRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setHeaderMenuOpen((v) => !v)}
+                className="pressable inline-flex h-9 items-center gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/90 px-3 text-sm font-bold text-zinc-900 hover:border-zinc-300 hover:bg-white dark:border-white/[0.09] dark:bg-[#111216] dark:text-zinc-100 dark:hover:border-white/[0.18]"
+              >
+                <currentNav.icon className="h-4 w-4 text-teal-600 dark:text-teal-400" />
+                <span>{currentNav.label}</span>
+                {currentSubItem && (
+                  <span className="hidden text-xs font-medium text-zinc-400 sm:inline">
+                    / {currentSubItem.label}
+                  </span>
+                )}
+                <ChevronDown
+                  className={`h-4 w-4 text-zinc-400 transition-transform duration-150 ${
+                    headerMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {headerMenuOpen && (
+                <div className="modal-animate absolute top-11 left-0 z-50 w-72 overflow-hidden rounded-2xl border border-zinc-200 bg-white p-2 shadow-2xl dark:border-white/[0.1] dark:bg-[#14161e]">
+                  <div className="px-2.5 py-1.5 text-xs font-semibold text-zinc-400">
+                    สลับเมนูทำงานด่วน
+                  </div>
+                  <div className="max-h-[70vh] space-y-1 overflow-y-auto">
+                    {NAV_ITEMS.map((item) => {
+                      const Icon = item.icon;
+                      const isActiveWs = workspace === item.id;
+                      return (
+                        <div key={item.id} className="space-y-0.5">
+                          <button
+                            type="button"
+                            onClick={() => navigateTo(item.id)}
+                            className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-sm font-semibold transition-colors ${
+                              isActiveWs
+                                ? 'bg-teal-500/12 text-teal-700 dark:text-teal-300'
+                                : 'text-zinc-800 hover:bg-zinc-100 dark:text-zinc-100 dark:hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <Icon className="h-4 w-4 text-teal-600 dark:text-teal-400" />
+                              <span>{item.label}</span>
+                            </span>
+                            {item.id === 'livechat' && chatBadge > 0 && (
+                              <span className="tabular-nums rounded-full bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white">
+                                {chatBadge}
+                              </span>
+                            )}
+                            {item.id === 'knowledge' && unansweredBadge > 0 && (
+                              <span className="tabular-nums rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-zinc-950">
+                                {unansweredBadge}
+                              </span>
+                            )}
+                          </button>
+
+                          {item.children && (
+                            <div className="ml-6 space-y-0.5 border-l border-zinc-200/80 pl-2.5 dark:border-white/[0.08]">
+                              {item.children.map((child) => (
+                                <button
+                                  key={child.subTab}
+                                  type="button"
+                                  onClick={() => navigateTo(item.id, child.subTab)}
+                                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/[0.06] dark:hover:text-zinc-100"
+                                >
+                                  <span>{child.label}</span>
+                                  {getSubBadge(child.badgeType) > 0 && (
+                                    <span className="tabular-nums rounded-full bg-zinc-200 px-1.5 py-0.5 text-[10px] font-bold text-zinc-700 dark:bg-white/10 dark:text-zinc-200">
+                                      {getSubBadge(child.badgeType)}
+                                    </span>
+                                  )}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <span className="hidden items-center gap-1.5 rounded-full bg-emerald-500/12 px-2.5 py-1 text-xs font-semibold text-emerald-700 md:inline-flex dark:bg-emerald-500/15 dark:text-emerald-400">
               <span className="h-2 w-2 rounded-full bg-emerald-500" />
               ออนไลน์ 24 ชม.
             </span>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
-              className="pressable inline-flex h-10 items-center gap-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 text-sm text-zinc-500 hover:border-zinc-300 hover:text-zinc-900 dark:border-white/[0.09] dark:bg-[#111216] dark:text-zinc-400 dark:hover:border-white/[0.18] dark:hover:text-zinc-100"
+              className="pressable inline-flex h-9 items-center gap-2.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-500 hover:border-zinc-300 hover:text-zinc-900 dark:border-white/[0.09] dark:bg-[#111216] dark:text-zinc-400 dark:hover:border-white/[0.18] dark:hover:text-zinc-100"
             >
               <Search className="h-4 w-4" />
               <span className="hidden sm:inline">ค้นหาด่วน...</span>
@@ -516,15 +781,21 @@ export default function AdminControlCenterPage() {
               type="button"
               onClick={toggleTheme}
               title="สลับโหมดมืด / สว่าง"
-              className="pressable inline-flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900 dark:border-white/[0.09] dark:bg-[#111216] dark:text-zinc-300 dark:hover:text-white"
+              className="pressable inline-flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900 dark:border-white/[0.09] dark:bg-[#111216] dark:text-zinc-300 dark:hover:text-white"
             >
-              {isDark ? <Sun className="h-4.5 w-4.5" /> : <Moon className="h-4.5 w-4.5" />}
+              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
           </div>
         </header>
 
-        {/* Active Workspace Canvas */}
-        <main className="mx-auto w-full max-w-[1520px] flex-1 p-5 sm:p-7">
+        {/* Active Workspace Canvas — หน้าแชทสดใช้พื้นที่เต็มความกว้างเพื่ออ่านข้อความสบายตา */}
+        <main
+          className={
+            workspace === 'livechat'
+              ? 'w-full flex-1 p-3 sm:p-4'
+              : 'mx-auto w-full max-w-[1520px] flex-1 p-5 sm:p-7'
+          }
+        >
           {workspace === 'overview' && (
             <OverviewView
               data={overview}
@@ -541,6 +812,7 @@ export default function AdminControlCenterPage() {
               sessions={sessions}
               clinics={clinics}
               selectedUserId={selectedChatUserId}
+              subTab={subTab}
               onSelectUser={(uid) => {
                 setSelectedChatUserId(uid);
                 setIncomingAlert(null);

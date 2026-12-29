@@ -14,6 +14,7 @@ const env = loadEnv();
 const db = createDatabase(env.DB_PATH, true);
 const backup = db.exportBackup();
 const sessions = db.handover.listSessions(200);
+const unansweredPdpa = db.analytics.listPdpaUnansweredLogs(200);
 db.client.close();
 
 const lines: string[] = [
@@ -142,6 +143,20 @@ const lines: string[] = [
   'CREATE INDEX IF NOT EXISTS idx_interaction_logs_created ON interaction_logs (created_at DESC);',
   'CREATE INDEX IF NOT EXISTS idx_interaction_logs_unanswered ON interaction_logs (is_unanswered, resolved_faq_id);',
   '',
+  '-- PDPA-Compliant Active Learning Table (Zero userId / Zero PII stored)',
+  'CREATE TABLE IF NOT EXISTS unanswered_logs (',
+  '  id SERIAL PRIMARY KEY,',
+  '  sanitized_query TEXT NOT NULL,',
+  "  source_stage TEXT NOT NULL DEFAULT 'AI_UNKNOWN',",
+  '  occurrence_count INTEGER NOT NULL DEFAULT 1,',
+  "  status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'RESOLVED', 'DISMISSED')),",
+  '  resolved_faq_id INTEGER REFERENCES faqs(id) ON DELETE SET NULL,',
+  '  first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),',
+  '  last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()',
+  ');',
+  '',
+  'CREATE INDEX IF NOT EXISTS idx_unanswered_logs_status ON unanswered_logs (status, occurrence_count DESC, last_seen_at DESC);',
+  '',
   'CREATE TABLE IF NOT EXISTS chat_sessions (',
   '  user_id TEXT PRIMARY KEY,',
   "  display_name TEXT NOT NULL DEFAULT '',",
@@ -199,7 +214,7 @@ const lines: string[] = [
   'ORDER BY unread_count DESC, last_message_at DESC;',
   '',
   '-- 3. Clean Upsert Synchronization from Live SQLite',
-  'TRUNCATE TABLE clinic_schedules, schedule_overrides, announcements, faqs RESTART IDENTITY;',
+  'TRUNCATE TABLE clinic_schedules, schedule_overrides, announcements, unanswered_logs, faqs RESTART IDENTITY CASCADE;',
   '',
   '-- Sync hospital_settings',
 ];
@@ -255,6 +270,15 @@ if (sessions.length > 0) {
   for (const s of sessions) {
     lines.push(
       `INSERT INTO chat_sessions (user_id, display_name, picture_url, mode, reason, unread_count, last_message, last_message_at, updated_at) VALUES (${esc(s.user_id)}, ${esc(s.display_name)}, ${esc(s.picture_url)}, ${esc(s.mode)}, ${esc(s.reason)}, ${esc(s.unread_count)}, ${esc(s.last_message)}, ${esc(s.last_message_at)}, ${esc(s.updated_at)}) ON CONFLICT (user_id) DO UPDATE SET display_name = EXCLUDED.display_name, picture_url = EXCLUDED.picture_url, mode = EXCLUDED.mode, reason = EXCLUDED.reason, unread_count = EXCLUDED.unread_count, last_message = EXCLUDED.last_message, last_message_at = EXCLUDED.last_message_at, updated_at = EXCLUDED.updated_at;`,
+    );
+  }
+}
+
+if (unansweredPdpa.length > 0) {
+  lines.push('', '-- Sync PDPA-Safe Active Learning Unanswered Logs');
+  for (const u of unansweredPdpa) {
+    lines.push(
+      `INSERT INTO unanswered_logs (sanitized_query, source_stage, occurrence_count, status, resolved_faq_id, first_seen_at, last_seen_at) VALUES (${esc(u.sanitized_query)}, ${esc(u.source_stage)}, ${esc(u.occurrence_count)}, ${esc(u.status)}, ${esc(u.resolved_faq_id)}, ${esc(u.first_seen_at)}, ${esc(u.last_seen_at)});`,
     );
   }
 }

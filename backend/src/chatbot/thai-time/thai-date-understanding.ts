@@ -221,7 +221,7 @@ export function parseThaiTimeQuery(
     };
   }
 
-  if (/พรุ่งนี้/.test(text)) {
+  if (/พรุ่งนี้|มื้ออื่น/.test(text)) {
     const d = addDaysToDateStr(now.date, 1);
     return {
       mode: 'DATE',
@@ -272,8 +272,8 @@ export function parseThaiTimeQuery(
     };
   }
 
-  // 7) "วันนี้"
-  if (/วันนี้/.test(text)) {
+  // 7) "วันนี้" / "มื้อนี้"
+  if (/วันนี้|มื้อนี้/.test(text)) {
     return {
       mode: 'NOW',
       targetDate: now.date,

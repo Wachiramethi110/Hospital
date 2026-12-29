@@ -81,6 +81,7 @@ export interface InteractionLog {
   is_unanswered: boolean;
   helpful: boolean | null;
   created_at: string;
+  occurrence_count?: number;
 }
 
 export interface OverviewResponse {

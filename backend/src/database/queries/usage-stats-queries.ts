@@ -1,6 +1,18 @@
 import crypto from 'node:crypto';
 import type { SqliteClient } from '../sqlite-connection.js';
 import type { InteractionLogRecord, PipelineStage } from '../database-types.js';
+import { sanitizeQueryForPdpaLog } from '../../chatbot/safety/emergency-1669-detector.js';
+
+export interface UnansweredLogRecord {
+  id: number;
+  sanitized_query: string;
+  source_stage: string;
+  occurrence_count: number;
+  status: 'OPEN' | 'RESOLVED' | 'DISMISSED';
+  resolved_faq_id: number | null;
+  first_seen_at: string;
+  last_seen_at: string;
+}
 
 interface RawInteractionRow {
   id: number;
@@ -90,8 +102,8 @@ export class AnalyticsRepository {
     isUnanswered: boolean;
   }): number {
     const nowIso = new Date().toISOString();
-    // Truncate long queries to avoid excessive log storage
-    const safeQuery = input.queryText.trim().slice(0, 500);
+    // ล้างข้อมูลส่วนบุคคล (PDPA) และตัดความยาวก่อนบันทึกเสมอ
+    const safeQuery = sanitizeQueryForPdpaLog(input.queryText).slice(0, 500);
     const res = this.client.db
       .prepare(
         `INSERT INTO interaction_logs (
@@ -110,7 +122,60 @@ export class AnalyticsRepository {
         input.isUnanswered ? 1 : 0,
         nowIso,
       );
+
+    // ระบบ Active Learning Loop (PDPA 100%): บันทึกเฉพาะข้อความที่ตอบไม่ได้ลงตาราง unanswered_logs โดยไม่เก็บ userId เลย
+    if (input.isUnanswered && safeQuery.length >= 2) {
+      this.recordPdpaUnansweredQuery(safeQuery, input.intent || input.stageUsed);
+    }
+
     return Number(res.lastInsertRowid);
+  }
+
+  /**
+   * บันทึกคำถามที่ตอบไม่ได้ (เช่น AI ติดแท็ก [UNKNOWN]) ลงตาราง unanswered_logs
+   * ปราศจาก userId/ข้อมูลผู้ป่วย 100% และนับความถี่ซ้ำอัตโนมัติ (occurrence_count)
+   */
+  public recordPdpaUnansweredQuery(rawQuery: string, sourceStage = 'AI_UNKNOWN'): void {
+    const sanitized = sanitizeQueryForPdpaLog(rawQuery);
+    if (!sanitized || sanitized === '[PDPA_REDACTED]') return;
+
+    const nowIso = new Date().toISOString();
+    const existing = this.client.db
+      .prepare(
+        `SELECT id FROM unanswered_logs
+         WHERE status = 'OPEN' AND LOWER(sanitized_query) = LOWER(?)
+         LIMIT 1`,
+      )
+      .get(sanitized) as { id: number } | undefined;
+
+    if (existing) {
+      this.client.db
+        .prepare(
+          `UPDATE unanswered_logs
+           SET occurrence_count = occurrence_count + 1, last_seen_at = ?, source_stage = ?
+           WHERE id = ?`,
+        )
+        .run(nowIso, sourceStage, existing.id);
+    } else {
+      this.client.db
+        .prepare(
+          `INSERT INTO unanswered_logs (
+            sanitized_query, source_stage, occurrence_count, status, first_seen_at, last_seen_at
+          ) VALUES (?, ?, 1, 'OPEN', ?, ?)`,
+        )
+        .run(sanitized, sourceStage, nowIso, nowIso);
+    }
+  }
+
+  public listPdpaUnansweredLogs(limit = 50): UnansweredLogRecord[] {
+    return this.client.db
+      .prepare(
+        `SELECT * FROM unanswered_logs
+         WHERE status = 'OPEN'
+         ORDER BY occurrence_count DESC, last_seen_at DESC
+         LIMIT ?`,
+      )
+      .all(limit) as unknown as UnansweredLogRecord[];
   }
 
   public recordFeedback(logId: number, helpful: boolean): boolean {
@@ -132,16 +197,44 @@ export class AnalyticsRepository {
   }
 
   public markUnansweredResolved(logId: number, faqId: number): boolean {
+    const row = this.client.db
+      .prepare('SELECT query_text FROM interaction_logs WHERE id = ?')
+      .get(logId) as { query_text?: string } | undefined;
+
     const res = this.client.db
       .prepare('UPDATE interaction_logs SET resolved_faq_id = ? WHERE id = ?')
       .run(faqId, logId);
+
+    if (row?.query_text) {
+      this.client.db
+        .prepare(
+          `UPDATE unanswered_logs
+           SET status = 'RESOLVED', resolved_faq_id = ?, last_seen_at = ?
+           WHERE status = 'OPEN' AND LOWER(sanitized_query) = LOWER(?)`,
+        )
+        .run(faqId, new Date().toISOString(), row.query_text);
+    }
     return Number(res.changes) > 0;
   }
 
   public dismissUnanswered(logId: number): boolean {
+    const row = this.client.db
+      .prepare('SELECT query_text FROM interaction_logs WHERE id = ?')
+      .get(logId) as { query_text?: string } | undefined;
+
     const res = this.client.db
       .prepare('UPDATE interaction_logs SET is_unanswered = 0 WHERE id = ?')
       .run(logId);
+
+    if (row?.query_text) {
+      this.client.db
+        .prepare(
+          `UPDATE unanswered_logs
+           SET status = 'DISMISSED', last_seen_at = ?
+           WHERE status = 'OPEN' AND LOWER(sanitized_query) = LOWER(?)`,
+        )
+        .run(new Date().toISOString(), row.query_text);
+    }
     return Number(res.changes) > 0;
   }
 

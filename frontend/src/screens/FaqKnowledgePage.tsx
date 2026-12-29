@@ -172,7 +172,7 @@ export function KnowledgeView({
             คลังความรู้ FAQ & คำถามรอนำเข้า
           </h2>
           <p className="text-sm text-zinc-500 dark:text-zinc-400">
-            บอทค้นหาคำตอบภาษาไทยอัตโนมัติในพริบตา ไม่เสียค่า AI
+            บอทค้นหาคำตอบอัตโนมัติ + Active Learning บันทึกคำถามที่ตอบไม่ได้ตามหลัก PDPA (ไม่เก็บข้อมูลส่วนตัวผู้ป่วย)
           </p>
         </div>
 
@@ -435,7 +435,14 @@ export function KnowledgeView({
                         })}
                       </td>
                       <td className="px-5 py-4 text-[15px] font-medium text-zinc-900 dark:text-white">
-                        {item.query_text}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span>{item.query_text}</span>
+                          {(item.occurrence_count ?? 1) > 1 && (
+                            <span className="tabular-nums rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                              ถามซ้ำ {item.occurrence_count} ครั้ง
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-5 py-4 text-right">
                         <div className="inline-flex items-center gap-2">

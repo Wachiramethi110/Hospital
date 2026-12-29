@@ -48,9 +48,9 @@ const envSchema = z.object({
   LINE_CHANNEL_ACCESS_TOKEN: z.string().default(''),
 
   GEMINI_API_KEY: z.string().default(''),
-  GEMINI_MODEL: z.string().min(1).default('gemini-2.5-flash'),
+  GEMINI_MODEL: z.string().min(1).default('gemini-3.5-flash-lite'),
   AI_ENABLED: boolFromEnv.default(true),
-  AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(15000).default(4500),
+  AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(15000).default(6000),
 
   ADMIN_USERNAME: z.string().min(1).default('admin'),
   ADMIN_PASSWORD: z.string().min(4).default('kalasin-admin-change-me'),
