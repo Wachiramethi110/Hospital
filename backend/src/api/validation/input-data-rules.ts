@@ -117,10 +117,21 @@ export const announcementSchema = z
 
 /** ข้อมูลคำถามที่พบบ่อย (FAQ) */
 export const faqSchema = z.object({
-  category: z.enum(['hours', 'visiting', 'rights', 'documents', 'contact', 'location', 'general']),
+  category: z.enum([
+    'general',
+    'hours',
+    'appointments',
+    'rights',
+    'pharmacy_lab',
+    'clinical',
+    'documents',
+    'visiting',
+    'location',
+    'contact',
+  ]),
   question_th: z.string().min(2).max(300),
   keywords: z.array(z.string().min(1)).default([]),
-  answer_th: z.string().min(2).max(2000),
+  answer_th: z.string().min(2).max(3500),
   related_clinic_id: z.string().min(1).nullable().optional().default(null),
   verified: z.boolean().optional().default(true),
   is_active: z.boolean().optional().default(true),

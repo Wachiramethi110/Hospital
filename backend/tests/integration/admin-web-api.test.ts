@@ -104,7 +104,7 @@ describe('Admin REST API & Simulator (/admin/api/*)', () => {
       method: 'POST',
       url: '/admin/api/simulate',
       headers: { cookie: sessionCookie },
-      payload: { message: 'มีบริการรับบริจาคโลหิตวันไหนบ้าง' },
+      payload: { message: 'ร้านค้าสวัสดิการในโรงพยาบาลมีเมนูอาหารเจขายไหม' },
     });
     expect(simUnknown.statusCode).toBe(200);
     expect(simUnknown.json().isUnanswered).toBe(true);
@@ -117,9 +117,9 @@ describe('Admin REST API & Simulator (/admin/api/*)', () => {
       headers: { cookie: sessionCookie },
       payload: {
         category: 'general',
-        question_th: 'ธนาคารเลือดรับบริจาคโลหิตวันและเวลาใด?',
-        keywords: ['บริจาคโลหิต', 'บริจาคเลือด', 'ธนาคารเลือด'],
-        answer_th: 'ธนาคารเลือด รพ.กาฬสินธุ์ รับบริจาคโลหิตในวันและเวลาราชการ 08:30–16:00 น. โทร 043-810299 ครับ',
+        question_th: 'ศูนย์อาหารและร้านค้าสวัสดิการของโรงพยาบาลมีอาหารเจจำหน่ายหรือไม่?',
+        keywords: ['ร้านค้าสวัสดิการ', 'อาหารเจ', 'ศูนย์อาหาร'],
+        answer_th: 'ศูนย์อาหารและร้านค้าสวัสดิการเปิดบริการทุกวัน และมีเมนูอาหารเจจำหน่ายตามช่วงเทศกาลครับ',
       },
     });
     expect(convertRes.statusCode).toBe(201);
@@ -129,11 +129,11 @@ describe('Admin REST API & Simulator (/admin/api/*)', () => {
       method: 'POST',
       url: '/admin/api/simulate',
       headers: { cookie: sessionCookie },
-      payload: { message: 'บริจาคโลหิตได้วันไหนบ้างครับ' },
+      payload: { message: 'ร้านค้าสวัสดิการมีอาหารเจขายไหมครับ' },
     });
     expect(simAnswered.statusCode).toBe(200);
     expect(simAnswered.json().stage).toBe('STAGE_2_FAQ');
-    expect(simAnswered.json().plan.plainText).toContain('ธนาคารเลือด');
+    expect(simAnswered.json().plan.plainText).toContain('ร้านค้าสวัสดิการ');
   });
 
   it('exports and restores full JSON backup cleanly', async () => {

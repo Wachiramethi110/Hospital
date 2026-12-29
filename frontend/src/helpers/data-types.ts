@@ -151,13 +151,16 @@ export interface Announcement {
 }
 
 export type FaqCategory =
+  | 'general'
   | 'hours'
-  | 'visiting'
+  | 'appointments'
   | 'rights'
+  | 'pharmacy_lab'
+  | 'clinical'
   | 'documents'
-  | 'contact'
+  | 'visiting'
   | 'location'
-  | 'general';
+  | 'contact';
 
 export interface Faq {
   id: number;

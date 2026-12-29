@@ -25,13 +25,16 @@ interface KnowledgeViewProps {
 }
 
 const FAQ_CAT_LABELS: Record<FaqCategory, string> = {
-  hours: 'เวลาเปิด-ปิด',
-  visiting: 'การเข้าเยี่ยม',
-  rights: 'สิทธิการรักษา',
-  documents: 'เอกสาร & บัตรนัด',
-  contact: 'เบอร์ติดต่อ',
-  location: 'สถานที่',
-  general: 'ทั่วไป',
+  general: 'ทั่วไป & ออนไลน์',
+  hours: 'เวลาเปิด & ตารางแพทย์',
+  appointments: 'นัดหมาย & ห้องบัตร',
+  rights: 'สิทธิ ใบส่งตัว & การเงิน',
+  pharmacy_lab: 'ห้องยา แล็บ & เอกซเรย์',
+  clinical: 'คลินิก วัคซีน ฟัน กายภาพ & จิตเวช',
+  documents: 'ตรวจสุขภาพ & เอกสารรับรอง',
+  visiting: 'ผู้ป่วยใน ผู้สูงอายุ & บริจาคเลือด',
+  location: 'สถานที่ & จอดรถ',
+  contact: 'ติดต่อ & ร้องเรียน',
 };
 
 interface FaqDraft {

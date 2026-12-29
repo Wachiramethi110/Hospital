@@ -176,8 +176,8 @@ export class KnowledgeRepository {
   // --- FAQs ---
   public listFaqs(includeInactive = false): FaqRecord[] {
     const sql = includeInactive
-      ? 'SELECT * FROM faqs ORDER BY id DESC'
-      : 'SELECT * FROM faqs WHERE is_active = 1 ORDER BY id DESC';
+      ? 'SELECT * FROM faqs ORDER BY id ASC'
+      : 'SELECT * FROM faqs WHERE is_active = 1 ORDER BY id ASC';
     return (this.client.db.prepare(sql).all() as unknown as RawFaqRow[]).map(mapFaq);
   }
 

@@ -982,7 +982,7 @@ function buildHolidaysFlex(plan: BotReplyPlan): messagingApi.FlexBubble {
             },
             {
               type: 'text',
-              text: '• ER อุบัติเหตุฉุกเฉิน: เปิด 24 ชม.\n• ตรวจโรคทั่วไปนอกเวลา & ห้องยา: 08:00–12:00 น.\n• OPD ปกติ, คลินิกเฉพาะทาง & SMC: ปิดทำการ',
+              text: '• ER อุบัติเหตุฉุกเฉิน: เปิด 24 ชม. (โทร 1669)\n• ตรวจนอกเวลาทั่วไป, จุดลงทะเบียนห้องบัตร & ห้องยา: 08:00–12:00 น.\n• OPD ปกติ, คลินิกเฉพาะทาง, งานสำเนาเวชระเบียน & SMC: ปิดทำการ',
               size: 'xs',
               color: COLORS.text,
               wrap: true,
@@ -1371,7 +1371,7 @@ function buildWelcomeFlex(plan: BotReplyPlan): messagingApi.FlexBubble {
         },
         {
           type: 'text',
-          text: 'ผู้ช่วยตอบคำถามอัตโนมัติ ตลอด 24 ชม.',
+          text: 'ระบบตอบข้อมูลบริการอัตโนมัติ (ครบ 27 หมวดบริการ)',
           color: '#CCFBF1',
           size: 'xs',
           margin: 'xs',
@@ -1385,17 +1385,27 @@ function buildWelcomeFlex(plan: BotReplyPlan): messagingApi.FlexBubble {
       contents: [
         {
           type: 'text',
-          text: 'ยินดีต้อนรับครับ สามารถกดเมนูด้านล่าง หรือพิมพ์ถามได้ทันที เช่น:',
+          text: 'สวัสดีค่ะ ขอบคุณที่ติดต่อโรงพยาบาล กรุณาเลือกหัวข้อจากเมนู หรือพิมพ์คำถามเกี่ยวกับบริการทั่วไป เช่น ตารางคลินิก นัดหมาย ห้องบัตร สิทธิรักษา ห้องยา แล็บ หรือเบอร์ติดต่อ',
           size: 'sm',
           color: COLORS.text,
           wrap: true,
         },
         {
-          type: 'text',
-          text: '• "ตอนนี้เปิดอยู่ไหม"\n• "พรุ่งนี้ทันตกรรมเปิดกี่โมง"\n• "วันเสาร์คลินิกนอกเวลาเปิดไหม"\n• "วันสงกรานต์เปิดไหม"\n• "เตรียมเอกสารอะไรบ้าง"',
-          size: 'xs',
-          color: COLORS.muted,
-          wrap: true,
+          type: 'box',
+          layout: 'vertical',
+          backgroundColor: COLORS.warnBg,
+          cornerRadius: 'md',
+          paddingAll: 'sm',
+          margin: 'sm',
+          contents: [
+            {
+              type: 'text',
+              text: `🔒 ขณะนี้ระบบให้ข้อมูลทั่วไปเท่านั้น กรุณาอย่าส่งเลขบัตรประชาชน HN ภาพบัตร หรือข้อมูลสุขภาพส่วนบุคคลในแชท • หากฉุกเฉินโทร ${plan.profile.emergency_phone} ทันที`,
+              size: 'xxs',
+              color: COLORS.warn,
+              wrap: true,
+            },
+          ],
         },
         ...buildAnnouncementBoxes(plan.announcements),
       ],
@@ -1583,8 +1593,10 @@ export function renderPlanToLineMessages(plan: BotReplyPlan): messagingApi.Messa
         altText: truncateAlt(plan.plainText),
         contents: buildInfoCardFlex(
           plan,
-          `💡 ${plan.faq?.question_th || 'คำตอบจากโรงพยาบาล'}`,
-          `ข้อมูลอ้างอิง ${plan.profile.hospital_name}`,
+          `💡 ${plan.faq?.question_th || 'คำตอบบริการโรงพยาบาล'}`,
+          plan.faq?.verified
+            ? `ข้อมูลยืนยันแล้ว • ${plan.profile.hospital_name}`
+            : `ข้อมูลบริการเบื้องต้น ${plan.profile.hospital_short_name} (รอหน่วยงานยืนยัน)`,
           plan.faq?.answer_th || plan.plainText,
         ),
         quickReply,

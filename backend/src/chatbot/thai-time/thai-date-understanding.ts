@@ -194,6 +194,20 @@ export function parseThaiTimeQuery(
         }
       }
     }
+
+    // 2.5) Generic official holiday with a specific clinic/unit query (e.g., "วันหยุดราชการห้องบัตรเปิดไหม?")
+    if (/วันหยุดราชการ|วันหยุดนักขัตฤกษ์/.test(text)) {
+      const upcoming = holidaysRepo.listUpcoming(now.date, 1)[0];
+      if (upcoming) {
+        return {
+          mode: 'DATE',
+          targetDate: upcoming.date,
+          labelTh: `วันหยุดราชการ (${upcoming.name_th} • ${formatThaiDate(upcoming.date, false)})`,
+          explicitDateMentioned: true,
+          matchedHolidayName: upcoming.name_th,
+        };
+      }
+    }
   }
 
   // 3) Relative days: มะรืน / พรุ่งนี้

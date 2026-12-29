@@ -1,7 +1,10 @@
 import type { DatabaseContext } from '../database/index.js';
 import type { AnnouncementRecord, PipelineStage } from '../database/database-types.js';
 import type { AiResponder } from './ai-assistant/gemini-ai-helper.js';
-import { detectEmergency } from './safety/emergency-1669-detector.js';
+import {
+  detectEmergency,
+  detectPdpaSensitiveData,
+} from './safety/emergency-1669-detector.js';
 import { SlidingWindowRateLimiter } from './safety/spam-protection.js';
 import { formatClinicWeeklySummary, ScheduleEngine } from './opening-hours/opening-hours-calculator.js';
 import { KnowledgeIndex } from './faq-search/faq-search-engine.js';
@@ -136,6 +139,42 @@ export class HybridBotEngine {
       );
     }
 
+    // STAGE 0.5: PDPA Public Chat Safety Guard — เตือนทันทีหากผู้ใช้เผลอส่งเลขบัตรประชาชน 13 หลัก หรือเลข HN ในแชทสาธารณะ
+    const pdpaCheck = detectPdpaSensitiveData(queryText);
+    if (pdpaCheck.hasSensitiveData) {
+      this.db.handover.appendMessage(input.userId, 'user', '[ระบบซ่อนข้อความที่มีข้อมูลส่วนบุคคล PDPA]', {
+        incrementUnread: input.channel === 'line',
+      });
+      const plan: BotReplyPlan = {
+        kind: 'WELCOME',
+        plainText: [
+          `🔒 คำแนะนำด้านความปลอดภัยข้อมูลส่วนบุคคล (PDPA)`,
+          `ระบบตรวจพบข้อมูลที่อาจเป็น "${pdpaCheck.reasonTh}"`,
+          `เพื่อความปลอดภัย กรุณาอย่าส่งเลขบัตรประชาชน เลข HN ภาพถ่ายบัตรประชาชน ผลตรวจ หรือข้อมูลสุขภาพเฉพาะบุคคลในห้องแชทสาธารณะ`,
+          `• หากต้องการตรวจสอบนัดหมาย ประวัติการรักษา หรือสิทธิเฉพาะบุคคล กรุณาติดต่อหน่วยงานโดยตรง โทร ${profile.main_phone}`,
+          `• หากมีอาการฉุกเฉินรุนแรง โทร ${profile.emergency_phone} ทันที`,
+        ].join('\n'),
+        profile,
+        now,
+        announcements: [],
+        quickReplies: [
+          { label: '📞 เบอร์โทรติดต่อ รพ.', type: 'postback', data: 'action=contact' },
+          { label: '🟢 เช็คเปิด-ปิดตอนนี้', type: 'postback', data: 'action=open_now' },
+          { label: '📋 ตารางคลินิก', type: 'postback', data: 'action=clinics_menu' },
+        ],
+      };
+      return this.finalize(
+        input,
+        '[PDPA_REDACTED]',
+        'STAGE_0_EMERGENCY',
+        'PDPA_PRIVACY_GUARD',
+        1.0,
+        false,
+        startedAt,
+        plan,
+      );
+    }
+
     // Check if user is currently in HUMAN staff handover mode
     if (isHumanMode) {
       const routedCheck = routeTextIntent(queryText, clinics, now, this.db.holidays);
@@ -193,7 +232,9 @@ export class HybridBotEngine {
     const faqHits = this.knowledgeIndex.searchFaqs(queryText, 5);
     const topFaq = faqHits[0];
     const hasStrongFaqAnchor =
-      Boolean(topFaq) && (topFaq!.matchedKeywordCount >= 1 || topFaq!.questionMatchedTerms >= 2);
+      Boolean(topFaq) &&
+      (topFaq!.matchedKeywordCount >= 1 ||
+        (topFaq!.questionMatchedTerms >= 3 && topFaq!.score >= 5.5));
     if (topFaq && topFaq.score >= FAQ_HIGH_CONFIDENCE_SCORE && hasStrongFaqAnchor) {
       const relatedClinic = topFaq.faq.related_clinic_id
         ? this.db.clinics.getById(topFaq.faq.related_clinic_id)
@@ -297,9 +338,11 @@ export class HybridBotEngine {
         : '';
 
     const fallbackText = [
-      'ขออภัยครับ ระบบยังไม่พบข้อมูลที่ตรงกับคำถามนี้โดยตรง เพื่อความถูกต้องสูงสุด แนะนำสอบถามเจ้าหน้าที่ประชาสัมพันธ์โรงพยาบาลกาฬสินธุ์ครับ',
-      `📞 โทร: ${profile.main_phone} (คลินิกนอกเวลา SMC ต่อ 2812)`,
-      'หรือเลือกดูข้อมูลที่ต้องการจากปุ่มด้านล่างได้เลยครับ' + nearMatchHint,
+      `สวัสดีค่ะ ขอบคุณที่ติดต่อ${profile.hospital_name} ขออภัยที่ระบบยังไม่พบคำตอบที่ตรงกับคำถามนี้โดยตรง`,
+      'กรุณาเลือกหัวข้อจากเมนูด้านล่าง หรือพิมพ์คำถามเกี่ยวกับบริการทั่วไป เช่น ตารางคลินิก นัดหมาย ห้องบัตร สิทธิรักษา ห้องยา แล็บ หรือเบอร์ติดต่อ',
+      `📞 สอบถามประชาสัมพันธ์: ${profile.main_phone} (คลินิกนอกเวลา SMC ต่อ 2812)`,
+      `🔒 ขณะนี้ระบบให้ข้อมูลบริการทั่วไปเท่านั้น กรุณาอย่าส่งเลขบัตรประชาชน HN หรือข้อมูลสุขภาพส่วนบุคคลในห้องแชท หากฉุกเฉินโทร ${profile.emergency_phone}` +
+        nearMatchHint,
     ].join('\n');
 
     const fallbackChips: QuickReplyChip[] = [];
@@ -547,9 +590,9 @@ export class HybridBotEngine {
             `วันหยุดราชการที่กำลังจะถึง (${profile.hospital_name}):`,
             holidayLines || 'ยังไม่มีข้อมูลวันหยุดที่กำลังจะถึง',
             '\nนโยบายการให้บริการในวันหยุดนักขัตฤกษ์:',
-            '• ห้องอุบัติเหตุและฉุกเฉิน (ER): เปิดตลอด 24 ชม.',
-            '• ตรวจโรคทั่วไปนอกเวลา & ห้องยาผู้ป่วยนอก: เปิดช่วงเช้า 08:00–12:00 น.',
-            '• OPD ในเวลาราชการ, คลินิกเฉพาะทาง และ SMC: ปิดทำการ',
+            '• ห้องอุบัติเหตุและฉุกเฉิน (ER): เปิดตลอด 24 ชม. (ฉุกเฉินโทร 1669)',
+            '• ตรวจโรคทั่วไปนอกเวลา, จุดลงทะเบียนห้องบัตรนอกเวลา & ห้องยาผู้ป่วยนอก: เปิดช่วงเช้า 08:00–12:00 น.',
+            '• OPD ในเวลาราชการ, คลินิกเฉพาะทาง, งานขอสำเนาเวชระเบียน และ SMC: ปิดทำการ (รอหน่วยงานยืนยันตารางพิเศษ)',
           ].join('\n'),
           profile,
           now,
@@ -757,12 +800,12 @@ export class HybridBotEngine {
     return {
       kind: 'WELCOME',
       plainText: [
-        `สวัสดีครับ ยินดีต้อนรับสู่ผู้ช่วยตอบคำถาม ${profile.hospital_name}`,
-        'สามารถสอบถามได้ทันที เช่น:',
-        '• "ตอนนี้โรงพยาบาลเปิดไหม"',
-        '• "พรุ่งนี้ทันตกรรมเปิดกี่โมง"',
-        '• "วันเสาร์คลินิกนอกเวลา SMC เปิดกี่โมง"',
-        '• "วันสงกรานต์เปิดไหม" / "เตรียมเอกสารอะไรบ้าง"',
+        `สวัสดีค่ะ ขอบคุณที่ติดต่อ${profile.hospital_name}`,
+        'กรุณาเลือกหัวข้อจากเมนู หรือพิมพ์คำถามเกี่ยวกับบริการทั่วไป (ครอบคลุม 27 หมวดบริการ) เช่น:',
+        '• เวลาเปิดบริการ วันหยุด และตารางคลินิกเฉพาะทาง',
+        '• นัดหมาย เลื่อนนัด ห้องบัตร สิทธิรักษา ใบส่งตัว และการเงิน',
+        '• ห้องยา ห้องแล็บ เอกซเรย์ ตรวจสุขภาพ ใบรับรองแพทย์ และหมอพร้อม',
+        `\n🔒 ขณะนี้ระบบให้ข้อมูลทั่วไปเท่านั้น กรุณาอย่าส่งเลขบัตรประชาชน HN ภาพบัตรประชาชน หรือข้อมูลสุขภาพส่วนบุคคลในห้องแชท หากฉุกเฉินโทร ${profile.emergency_phone} ทันที`,
       ].join('\n'),
       profile,
       now,

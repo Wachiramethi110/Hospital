@@ -110,10 +110,21 @@ export class KnowledgeIndex {
       // Strong exact-phrase boost on curated FAQ keywords (critical for Thai compound words)
       let keywordHits = 0;
       for (const kw of doc.normalizedKeywords) {
-        if (kw.length >= 2 && queryLower.includes(kw)) {
+        if (kw.length < 2) continue;
+
+        let matched = false;
+        // ป้องกันคีย์เวิร์ดภาษาอังกฤษสั้น 2-4 ตัวอักษร (เช่น ct, er, qr, icu, mri, anc) ไปชนกลางคำภาษาอังกฤษอื่น
+        if (/^[a-z0-9-]+$/.test(kw) && kw.length <= 4) {
+          const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          matched = new RegExp(`\\b${escaped}\\b`, 'i').test(queryLower);
+        } else {
+          matched = queryLower.includes(kw);
+        }
+
+        if (matched) {
           keywordHits += 1;
           matchedTerms.add(kw);
-          score += kw.length >= 4 ? 3.2 : 1.8;
+          score += kw.length >= 6 ? 4.2 : kw.length >= 4 ? 3.3 : 2.2;
         }
       }
 
