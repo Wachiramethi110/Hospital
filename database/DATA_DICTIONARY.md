@@ -357,13 +357,13 @@ flowchart TD
   ENG --> DB
 ```
 
-### 1. โมดูลแกนหลักและการตั้งค่า (Core Server & Config)
+### 1. โมดูลแกนหลักและการตั้งค่า (Backend Core & Config — `backend/src/`)
 | ไฟล์ / โมดูล | หน้าที่การทำงานหลัก |
 |---|---|
-| `src/server.ts` | จุดเริ่มต้นโปรแกรม เปิด Fastify HTTP Server บนพอร์ต `3000` พร้อมระบบ Graceful Shutdown (`SIGINT`/`SIGTERM`) ปิดฐานข้อมูลอย่างปลอดภัย |
-| `src/app.ts` | ประกอบระบบทั้งหมด (Dependency Injection): ตั้งค่า Security Headers (CSP, X-Frame-Options, nosniff), เชื่อม Webhook + Admin API + Health Routes, เสิร์ฟ Next.js Static Export พร้อม `Immutable Cache` 1 ปี และรันงานบำรุงรักษาอัตโนมัติทุก 6 ชม. (PDPA Prune + Daily Backup + DB Optimize) |
-| `src/config/env.ts` | โหลด `.env` และตรวจสอบชนิดข้อมูลตัวแปรสภาพแวดล้อมทั้งหมดด้วย `Zod` ป้องกันการตั้งค่าผิดพลาดตั้งแต่เริ่มรัน |
-| `src/config/runtime-status.ts` | อ่านสถานะระบบ 24/7 (`data/runtime-status.json`) และตรวจสอบว่าติดตั้ง Windows Startup ไว้แล้วหรือไม่ |
+| `backend/src/server.ts` | จุดเริ่มต้นโปรแกรม เปิด Fastify HTTP Server บนพอร์ต `3000` พร้อมระบบ Graceful Shutdown (`SIGINT`/`SIGTERM`) ปิดฐานข้อมูลอย่างปลอดภัย |
+| `backend/src/app.ts` | ประกอบระบบทั้งหมด (Dependency Injection): ตั้งค่า Security Headers (CSP, X-Frame-Options, nosniff), เชื่อม `registerAllApiRoutes`, เสิร์ฟ Next.js Static Export (`frontend/out`) พร้อม `Immutable Cache` 1 ปี และรันงานบำรุงรักษาอัตโนมัติทุก 6 ชม. |
+| `backend/src/config/env.ts` | โหลด `.env` และตรวจสอบชนิดข้อมูลตัวแปรสภาพแวดล้อมทั้งหมดด้วย `Zod` |
+| `backend/src/config/runtime-status.ts` | อ่านสถานะระบบ 24/7 (`data/runtime-status.json`) และตรวจสอบ Windows Startup |
 
 ### 2. โมดูลจัดการฐานข้อมูล (Database & Repositories Layer)
 | ไฟล์ / โมดูล | หน้าที่การทำงานหลัก |
@@ -402,14 +402,15 @@ flowchart TD
 | `src/line/quick-replies.ts` | สร้างปุ่มตัวเลือกด่วนด้านล่างจอ LINE สูงสุด 13 ปุ่ม |
 | `src/line/rich-menu.config.ts` | กำหนดพิกัด Rich Menu 6 ช่องขนาด `2500x1686 px` สำหรับผู้ป่วยกดใช้งานได้ใน 1 แตะ |
 
-### 5. โมดูล API และความปลอดภัย (HTTP Routes Layer)
+### 5. โมดูลชั้น API แยกตามมาตรฐาน MVC (`backend/src/api/`)
 | ไฟล์ / โมดูล | หน้าที่การทำงานหลัก |
 |---|---|
-| `src/routes/webhook.routes.ts` | รับ POST `/webhook/line` ด้วย Raw-Body Parser เพื่อตรวจลายเซ็นตรงเป๊ะ ประมวลผล Batch แบบ Parallel (`Promise.allSettled`) และมีระบบ Fallback เป็นข้อความธรรมดาอัตโนมัติหาก Flex ผิดพลาด |
-| `src/routes/admin.routes.ts` | REST API กว่า 30 Endpoints ภายใต้ `/admin/api/*` พร้อม Cookie HMAC Session (`httpOnly`, `sameSite: lax`), Login Brute-Force Lockout, CSRF Same-Origin Check และ Zod Validation เข้มงวดทุก Route |
-| `src/routes/health.routes.ts` | Endpoint `/health` (Liveness) และ `/ready` (เช็คฐานข้อมูล SQLite, LINE Config, AI Circuit Breaker) |
+| `backend/src/api/middlewares/admin-auth.middleware.ts` | ตรวจสอบและลงนามคุกกี้เซสชัน HMAC-SHA256, ป้องกัน CSRF Same-Origin และกัน Brute-Force ล็อกอิน (5 ครั้งล็อก 15 นาที) |
+| `backend/src/api/validators/admin.schemas.ts` | รวม Zod Validation Schemas ทั้งหมดของ Admin REST API |
+| `backend/src/api/controllers/*.controller.ts` | แยกเป็น 8 Controllers เฉพาะทาง: `auth`, `dashboard`, `clinic`, `knowledge`, `handover`, `database`, `webhook`, `health` |
+| `backend/src/api/routes/*.routes.ts` | ตารางเส้นทาง `index.ts`, `admin.routes.ts`, `webhook.routes.ts` (Scoped Raw-Body HMAC) และ `health.routes.ts` |
 
-### 6. โมดูลหน้าเว็บจัดการระบบ Next.js 15 (Frontend Layer — `web/`)
+### 6. โมดูลหน้าเว็บจัดการระบบ Next.js 15 (`frontend/src/`)
 | ไฟล์ / โมดูล | หน้าที่การทำงานหลัก |
 |---|---|
 | `web/src/app/layout.tsx` & `globals.css` | วางโครง Theme Obsidian Dark / Crisp Daylight แบบ Zero-FOUC (ไม่กระพริบสีตอนเปิด), `color-scheme`, ฟอนต์ไทยคมชัด และฟิสิกส์ปุ่มกด (`pressable`) |

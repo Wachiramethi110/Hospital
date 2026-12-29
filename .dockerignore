@@ -1,9 +1,12 @@
 node_modules/
-dist/
+backend/dist/
+backend/tests/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
 data/
 backups/
 .env
 *.sqlite*
-tests/
 .git/
 coverage/
