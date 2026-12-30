@@ -18,6 +18,7 @@ import { registerAllApiRoutes } from './api/routes/index.js';
 import { loadEnv, type AppEnv } from './settings/env-config.js';
 import { runDailyBackup } from './database/daily-auto-backup.js';
 import { createDatabase, type DatabaseContext } from './database/index.js';
+import { PostgresAdminsSync } from './database/postgres-admins-sync.js';
 import { GeminiGroundedService, type AiResponder } from './chatbot/ai-assistant/gemini-ai-helper.js';
 import { HybridBotEngine } from './chatbot/chatbot-main-brain.js';
 import { LineBotClient, type LineReplySender } from './line-messaging/line-api-sender.js';
@@ -44,9 +45,15 @@ export interface BuiltApp {
 }
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp> {
-  // 1. โหลดการตั้งค่าและเชื่อมต่อฐานข้อมูลหลัก
+  // 1. โหลดการตั้งค่า เชื่อมต่อฐานข้อมูลหลัก และเตรียมตารางบัญชีผู้ดูแล (admins)
   const env = options.env ?? loadEnv();
   const db = options.db ?? createDatabase(env.DB_PATH, true);
+  db.admins.ensureDefaultAdmin(env.ADMIN_USERNAME, env.ADMIN_PASSWORD);
+
+  const pgAdminsSync = new PostgresAdminsSync({
+    enabled: env.NODE_ENV !== 'test' && env.DB_PATH !== ':memory:',
+  });
+  void pgAdminsSync.pullFromPostgresToSqlite(db.admins);
 
   const lineClient =
     options.lineClient ??
@@ -94,7 +101,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   });
 
   // 4. ลงทะเบียน API Routes ทั้งหมด (Health + LINE Webhook + Admin REST API)
-  await registerAllApiRoutes(app, { env, db, engine, ai, lineClient });
+  await registerAllApiRoutes(app, { env, db, pgAdminsSync, engine, ai, lineClient });
 
   // 5. เสิร์ฟหน้าเว็บ Next.js 15 Static Export จาก frontend/out (หรือ backend/dist/public/admin บน Docker)
   const frontendOutDir = path.resolve(process.cwd(), 'frontend', 'out');
@@ -157,6 +164,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   const closeAll = async (): Promise<void> => {
     clearInterval(pruneTimer);
     await app.close();
+    await pgAdminsSync.close();
     if (!options.db) {
       db.client.close();
     }

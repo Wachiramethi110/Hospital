@@ -1,3 +1,9 @@
+/**
+ * @file backend/src/database/queries/usage-stats-queries.ts
+ * @description ชุดคำสั่งฐานข้อมูลสำหรับสถิติการใช้งานบอท, ป้องกัน LINE ส่ง Webhook ซ้ำ,
+ *   และบันทึกคำถามที่ตอบไม่ได้ลงตาราง unanswered_logs (ไม่เก็บ userId ตามหลัก PDPA)
+ */
+
 import crypto from 'node:crypto';
 import type { SqliteClient } from '../sqlite-connection.js';
 import type { InteractionLogRecord, PipelineStage } from '../database-types.js';
@@ -70,7 +76,7 @@ export class AnalyticsRepository {
   public claimWebhookEvent(eventId: string): boolean {
     const nowIso = new Date().toISOString();
     const res = this.client.db
-      .prepare('INSERT OR IGNORE INTO processed_events (event_id, received_at) VALUES (?, ?)')
+      .prepare('INSERT OR IGNORE INTO line_webhook_events (event_id, received_at) VALUES (?, ?)')
       .run(eventId, nowIso);
     return Number(res.changes) > 0;
   }
@@ -78,15 +84,15 @@ export class AnalyticsRepository {
   public pruneOldProcessedEvents(olderThanHours = 48): number {
     const cutoff = new Date(Date.now() - olderThanHours * 3600 * 1000).toISOString();
     const res = this.client.db
-      .prepare('DELETE FROM processed_events WHERE received_at < ?')
+      .prepare('DELETE FROM line_webhook_events WHERE received_at < ?')
       .run(cutoff);
-    return Number(res.changes);
+    return Number(res.changes) > 0 ? Number(res.changes) : 0;
   }
 
   public pruneOldInteractionLogs(olderThanDays = 30): number {
     const cutoff = new Date(Date.now() - olderThanDays * 86_400_000).toISOString();
     const res = this.client.db
-      .prepare('DELETE FROM interaction_logs WHERE created_at < ?')
+      .prepare('DELETE FROM bot_answer_history WHERE created_at < ?')
       .run(cutoff);
     return Number(res.changes);
   }
@@ -106,7 +112,7 @@ export class AnalyticsRepository {
     const safeQuery = sanitizeQueryForPdpaLog(input.queryText).slice(0, 500);
     const res = this.client.db
       .prepare(
-        `INSERT INTO interaction_logs (
+        `INSERT INTO bot_answer_history (
           channel, user_hash, query_text, stage_used, intent,
           confidence, latency_ms, is_unanswered, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -142,7 +148,7 @@ export class AnalyticsRepository {
     const nowIso = new Date().toISOString();
     const existing = this.client.db
       .prepare(
-        `SELECT id FROM unanswered_logs
+        `SELECT id FROM unanswered_questions
          WHERE status = 'OPEN' AND LOWER(sanitized_query) = LOWER(?)
          LIMIT 1`,
       )
@@ -151,7 +157,7 @@ export class AnalyticsRepository {
     if (existing) {
       this.client.db
         .prepare(
-          `UPDATE unanswered_logs
+          `UPDATE unanswered_questions
            SET occurrence_count = occurrence_count + 1, last_seen_at = ?, source_stage = ?
            WHERE id = ?`,
         )
@@ -159,7 +165,7 @@ export class AnalyticsRepository {
     } else {
       this.client.db
         .prepare(
-          `INSERT INTO unanswered_logs (
+          `INSERT INTO unanswered_questions (
             sanitized_query, source_stage, occurrence_count, status, first_seen_at, last_seen_at
           ) VALUES (?, ?, 1, 'OPEN', ?, ?)`,
         )
@@ -170,7 +176,7 @@ export class AnalyticsRepository {
   public listPdpaUnansweredLogs(limit = 50): UnansweredLogRecord[] {
     return this.client.db
       .prepare(
-        `SELECT * FROM unanswered_logs
+        `SELECT * FROM unanswered_questions
          WHERE status = 'OPEN'
          ORDER BY occurrence_count DESC, last_seen_at DESC
          LIMIT ?`,
@@ -180,7 +186,7 @@ export class AnalyticsRepository {
 
   public recordFeedback(logId: number, helpful: boolean): boolean {
     const res = this.client.db
-      .prepare('UPDATE interaction_logs SET helpful = ? WHERE id = ?')
+      .prepare('UPDATE bot_answer_history SET helpful = ? WHERE id = ?')
       .run(helpful ? 1 : 0, logId);
     return Number(res.changes) > 0;
   }
@@ -188,7 +194,7 @@ export class AnalyticsRepository {
   public listUnanswered(limit = 50): InteractionLogRecord[] {
     const rows = this.client.db
       .prepare(
-        `SELECT * FROM interaction_logs
+        `SELECT * FROM bot_answer_history
          WHERE is_unanswered = 1 AND resolved_faq_id IS NULL
          ORDER BY created_at DESC LIMIT ?`,
       )
@@ -198,17 +204,17 @@ export class AnalyticsRepository {
 
   public markUnansweredResolved(logId: number, faqId: number): boolean {
     const row = this.client.db
-      .prepare('SELECT query_text FROM interaction_logs WHERE id = ?')
+      .prepare('SELECT query_text FROM bot_answer_history WHERE id = ?')
       .get(logId) as { query_text?: string } | undefined;
 
     const res = this.client.db
-      .prepare('UPDATE interaction_logs SET resolved_faq_id = ? WHERE id = ?')
+      .prepare('UPDATE bot_answer_history SET resolved_faq_id = ? WHERE id = ?')
       .run(faqId, logId);
 
     if (row?.query_text) {
       this.client.db
         .prepare(
-          `UPDATE unanswered_logs
+          `UPDATE unanswered_questions
            SET status = 'RESOLVED', resolved_faq_id = ?, last_seen_at = ?
            WHERE status = 'OPEN' AND LOWER(sanitized_query) = LOWER(?)`,
         )
@@ -219,17 +225,17 @@ export class AnalyticsRepository {
 
   public dismissUnanswered(logId: number): boolean {
     const row = this.client.db
-      .prepare('SELECT query_text FROM interaction_logs WHERE id = ?')
+      .prepare('SELECT query_text FROM bot_answer_history WHERE id = ?')
       .get(logId) as { query_text?: string } | undefined;
 
     const res = this.client.db
-      .prepare('UPDATE interaction_logs SET is_unanswered = 0 WHERE id = ?')
+      .prepare('UPDATE bot_answer_history SET is_unanswered = 0 WHERE id = ?')
       .run(logId);
 
     if (row?.query_text) {
       this.client.db
         .prepare(
-          `UPDATE unanswered_logs
+          `UPDATE unanswered_questions
            SET status = 'DISMISSED', last_seen_at = ?
            WHERE status = 'OPEN' AND LOWER(sanitized_query) = LOWER(?)`,
         )
@@ -240,7 +246,7 @@ export class AnalyticsRepository {
 
   public listRecentLogs(limit = 30): InteractionLogRecord[] {
     const rows = this.client.db
-      .prepare('SELECT * FROM interaction_logs ORDER BY id DESC LIMIT ?')
+      .prepare('SELECT * FROM bot_answer_history ORDER BY id DESC LIMIT ?')
       .all(limit) as unknown as RawInteractionRow[];
     return rows.map(mapLog);
   }
@@ -256,7 +262,7 @@ export class AnalyticsRepository {
            COALESCE(SUM(CASE WHEN helpful = 1 THEN 1 ELSE 0 END), 0) AS helpful_yes,
            COALESCE(SUM(CASE WHEN helpful = 0 THEN 1 ELSE 0 END), 0) AS helpful_no,
            COALESCE(AVG(latency_ms), 0) AS avg_ms
-         FROM interaction_logs`,
+         FROM bot_answer_history`,
       )
       .get(cutoff24h) as {
       total: number;
@@ -268,7 +274,7 @@ export class AnalyticsRepository {
     };
 
     const stageRows = this.client.db
-      .prepare('SELECT stage_used, COUNT(*) AS cnt FROM interaction_logs GROUP BY stage_used')
+      .prepare('SELECT stage_used, COUNT(*) AS cnt FROM bot_answer_history GROUP BY stage_used')
       .all() as unknown as Array<{ stage_used: string; cnt: number }>;
 
     const byStage: Record<string, number> = {};

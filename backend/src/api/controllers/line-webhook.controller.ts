@@ -152,6 +152,9 @@ export class WebhookController {
             userId,
             eventType: 'message',
             text: event.message.text ?? '',
+            onAiThinking: () => {
+              void this.ctx.lineClient.showLoadingAnimation?.(userId, 5);
+            },
           });
           if (!result.suppressReply) await safeReply(event.replyToken, result.plan);
           processed += 1;

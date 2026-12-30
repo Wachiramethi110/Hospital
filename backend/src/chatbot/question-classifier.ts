@@ -1,3 +1,10 @@
+/**
+ * @file backend/src/chatbot/question-classifier.ts
+ * @description ตัวจำแนกเจตนาคำถามภาษาไทยและภาษาอีสาน (Deterministic Intent Router)
+ *   แยกแยะว่าผู้ใช้ต้องการเช็คเวลาเปิด-ปิด, ดูตารางคลินิก, ดูวันหยุด, ติดต่อโรงพยาบาล,
+ *   สลับไปคุยกับเจ้าหน้าที่ หรือส่งต่อไปค้นหาในคลังความรู้ FAQ 27 หมวดหมู่
+ */
+
 import type { ClinicWithSchedules } from '../database/database-types.js';
 import type { HolidayRepository } from '../database/queries/holiday-queries.js';
 import type { BangkokDateTime } from './thai-time/thai-clock.js';

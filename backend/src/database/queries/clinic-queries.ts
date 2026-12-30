@@ -1,3 +1,8 @@
+/**
+ * @file backend/src/database/queries/clinic-queries.ts
+ * @description ชุดคำสั่งฐานข้อมูลสำหรับจัดการคลินิก, ตารางเวลาทำการรายสัปดาห์ และประกาศปิด/เปิดเวลาพิเศษเฉพาะวัน
+ */
+
 import type { SqliteClient } from '../sqlite-connection.js';
 import type {
   ClinicCategory,
@@ -157,7 +162,7 @@ export class ClinicRepository {
 
     const schedules = (
       this.client.db
-        .prepare('SELECT * FROM clinic_schedules ORDER BY day_of_week ASC, open_time ASC')
+        .prepare('SELECT * FROM clinic_open_hours ORDER BY day_of_week ASC, open_time ASC')
         .all() as unknown as RawScheduleRow[]
     ).map(mapSchedule);
 
@@ -183,7 +188,7 @@ export class ClinicRepository {
     const schedules = (
       this.client.db
         .prepare(
-          'SELECT * FROM clinic_schedules WHERE clinic_id = ? ORDER BY day_of_week ASC, open_time ASC',
+          'SELECT * FROM clinic_open_hours WHERE clinic_id = ? ORDER BY day_of_week ASC, open_time ASC',
         )
         .all(id) as unknown as RawScheduleRow[]
     ).map(mapSchedule);
@@ -245,9 +250,9 @@ export class ClinicRepository {
   public replaceSchedules(clinicId: string, slots: ScheduleSlotInput[]): ClinicScheduleRecord[] {
     const nowIso = new Date().toISOString();
     this.client.transaction(() => {
-      this.client.db.prepare('DELETE FROM clinic_schedules WHERE clinic_id = ?').run(clinicId);
+      this.client.db.prepare('DELETE FROM clinic_open_hours WHERE clinic_id = ?').run(clinicId);
       const insert = this.client.db.prepare(
-        `INSERT INTO clinic_schedules (
+        `INSERT INTO clinic_open_hours (
           clinic_id, day_of_week, session_label, open_time, close_time, last_reg_time, is_closed
         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       );
@@ -270,7 +275,7 @@ export class ClinicRepository {
     return (
       this.client.db
         .prepare(
-          'SELECT * FROM clinic_schedules WHERE clinic_id = ? ORDER BY day_of_week ASC, open_time ASC',
+          'SELECT * FROM clinic_open_hours WHERE clinic_id = ? ORDER BY day_of_week ASC, open_time ASC',
         )
         .all(clinicId) as unknown as RawScheduleRow[]
     ).map(mapSchedule);
@@ -284,17 +289,17 @@ export class ClinicRepository {
   public listOverrides(fromDate?: string): ScheduleOverrideRecord[] {
     const rows = fromDate
       ? (this.client.db
-          .prepare('SELECT * FROM schedule_overrides WHERE date >= ? ORDER BY date ASC, id ASC')
+          .prepare('SELECT * FROM clinic_special_hours WHERE date >= ? ORDER BY date ASC, id ASC')
           .all(fromDate) as unknown as RawOverrideRow[])
       : (this.client.db
-          .prepare('SELECT * FROM schedule_overrides ORDER BY date DESC, id DESC')
+          .prepare('SELECT * FROM clinic_special_hours ORDER BY date DESC, id DESC')
           .all() as unknown as RawOverrideRow[]);
     return rows.map(mapOverride);
   }
 
   public getOverridesForDate(date: string): ScheduleOverrideRecord[] {
     const rows = this.client.db
-      .prepare('SELECT * FROM schedule_overrides WHERE date = ? ORDER BY id ASC')
+      .prepare('SELECT * FROM clinic_special_hours WHERE date = ? ORDER BY id ASC')
       .all(date) as unknown as RawOverrideRow[];
     return rows.map(mapOverride);
   }
@@ -303,7 +308,7 @@ export class ClinicRepository {
     const nowIso = new Date().toISOString();
     const res = this.client.db
       .prepare(
-        `INSERT INTO schedule_overrides (
+        `INSERT INTO clinic_special_hours (
           clinic_id, date, is_closed, open_time, close_time, last_reg_time, reason_th, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
@@ -319,13 +324,13 @@ export class ClinicRepository {
       );
 
     const row = this.client.db
-      .prepare('SELECT * FROM schedule_overrides WHERE id = ?')
+      .prepare('SELECT * FROM clinic_special_hours WHERE id = ?')
       .get(Number(res.lastInsertRowid)) as unknown as RawOverrideRow;
     return mapOverride(row);
   }
 
   public deleteOverride(id: number): boolean {
-    const res = this.client.db.prepare('DELETE FROM schedule_overrides WHERE id = ?').run(id);
+    const res = this.client.db.prepare('DELETE FROM clinic_special_hours WHERE id = ?').run(id);
     return Number(res.changes) > 0;
   }
 }

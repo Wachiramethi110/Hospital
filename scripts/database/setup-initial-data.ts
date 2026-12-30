@@ -10,9 +10,10 @@ import { syncOfficialHospitalData } from '../../backend/src/database/initial-hos
 
 const env = loadEnv();
 const db = createDatabase(env.DB_PATH, true);
+db.admins.ensureDefaultAdmin(env.ADMIN_USERNAME, env.ADMIN_PASSWORD);
 const synced = syncOfficialHospitalData(db.client);
 
 console.log(
-  `✅ Synced official hospital dataset to ${env.DB_PATH}: ${synced.clinicsCount} clinics, ${synced.holidaysCount} holidays, ${synced.faqsCount} FAQs (27 categories).`,
+  `✅ Synced official hospital dataset to ${env.DB_PATH}: ${db.admins.countAll()} admins, ${synced.clinicsCount} clinics, ${synced.holidaysCount} holidays, ${synced.faqsCount} FAQs (27 categories).`,
 );
 db.client.close();

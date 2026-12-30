@@ -1,3 +1,9 @@
+/**
+ * @file backend/src/database/queries/live-chat-queries.ts
+ * @description ชุดคำสั่งฐานข้อมูลสำหรับระบบแชทสดและการส่งต่อให้เจ้าหน้าที่ (Bot <-> Human Handover)
+ *   เก็บห้องสนทนา ประวัติข้อความ โหมดดูแลแชท และตัวนับข้อความที่ยังไม่อ่าน
+ */
+
 import type { SqliteClient } from '../sqlite-connection.js';
 import type {
   ChatMessageRecord,
@@ -66,7 +72,7 @@ export class HandoverRepository {
     const nowIso = new Date().toISOString();
     this.client.db
       .prepare(
-        `INSERT OR IGNORE INTO chat_sessions (
+        `INSERT OR IGNORE INTO patient_chat_rooms (
           user_id, display_name, picture_url, mode, reason,
           requested_at, expires_at, unread_count, last_message, last_message_at, updated_at
         ) VALUES (?, '', '', 'BOT', '', NULL, NULL, 0, '', ?, ?)`,
@@ -78,7 +84,7 @@ export class HandoverRepository {
 
   private getSessionRaw(userId: string): ChatSessionRecord | null {
     const row = this.client.db
-      .prepare('SELECT * FROM chat_sessions WHERE user_id = ?')
+      .prepare('SELECT * FROM patient_chat_rooms WHERE user_id = ?')
       .get(userId) as unknown as RawSessionRow | undefined;
     return row ? mapSession(row) : null;
   }
@@ -119,7 +125,7 @@ export class HandoverRepository {
 
     this.client.db
       .prepare(
-        `UPDATE chat_sessions SET
+        `UPDATE patient_chat_rooms SET
           mode = ?,
           reason = ?,
           requested_at = COALESCE(?, requested_at),
@@ -141,7 +147,7 @@ export class HandoverRepository {
     const expiresIso = new Date(nowMs + ttlMinutes * 60_000).toISOString();
     const nowIso = new Date(nowMs).toISOString();
     this.client.db
-      .prepare('UPDATE chat_sessions SET expires_at = ?, updated_at = ? WHERE user_id = ? AND mode = ?')
+      .prepare('UPDATE patient_chat_rooms SET expires_at = ?, updated_at = ? WHERE user_id = ? AND mode = ?')
       .run(expiresIso, nowIso, userId, 'HUMAN');
   }
 
@@ -150,7 +156,7 @@ export class HandoverRepository {
     const nowIso = new Date().toISOString();
     this.client.db
       .prepare(
-        `UPDATE chat_sessions SET
+        `UPDATE patient_chat_rooms SET
           display_name = CASE WHEN ? != '' THEN ? ELSE display_name END,
           picture_url = CASE WHEN ? != '' THEN ? ELSE picture_url END,
           updated_at = ?
@@ -171,7 +177,7 @@ export class HandoverRepository {
 
     const res = this.client.db
       .prepare(
-        `INSERT INTO chat_messages (user_id, sender, message_text, created_at)
+        `INSERT INTO patient_chat_messages (user_id, sender, message_text, created_at)
          VALUES (?, ?, ?, ?)`,
       )
       .run(userId, sender, cleanText, nowIso);
@@ -180,7 +186,7 @@ export class HandoverRepository {
     // Keep patient/staff messages visible in inbox preview instead of overwriting with verbose bot text
     this.client.db
       .prepare(
-        `UPDATE chat_sessions SET
+        `UPDATE patient_chat_rooms SET
           last_message = CASE
             WHEN ? = 'user' THEN ?
             WHEN ? = 'staff' THEN ?
@@ -206,14 +212,14 @@ export class HandoverRepository {
       );
 
     const row = this.client.db
-      .prepare('SELECT * FROM chat_messages WHERE id = ?')
+      .prepare('SELECT * FROM patient_chat_messages WHERE id = ?')
       .get(Number(res.lastInsertRowid)) as unknown as RawMessageRow;
     return mapMessage(row);
   }
 
   public markRead(userId: string): void {
     this.client.db
-      .prepare('UPDATE chat_sessions SET unread_count = 0 WHERE user_id = ?')
+      .prepare('UPDATE patient_chat_rooms SET unread_count = 0 WHERE user_id = ?')
       .run(userId);
   }
 
@@ -222,14 +228,14 @@ export class HandoverRepository {
     const nowIso = new Date(nowMs).toISOString();
     this.client.db
       .prepare(
-        `UPDATE chat_sessions SET mode = 'BOT', expires_at = NULL, unread_count = 0, updated_at = ?
+        `UPDATE patient_chat_rooms SET mode = 'BOT', expires_at = NULL, unread_count = 0, updated_at = ?
          WHERE mode = 'HUMAN' AND expires_at IS NOT NULL AND expires_at < ?`,
       )
       .run(nowIso, nowIso);
 
     const rows = this.client.db
       .prepare(
-        `SELECT * FROM chat_sessions
+        `SELECT * FROM patient_chat_rooms
          WHERE user_id != 'admin-simulator'
          ORDER BY
            CASE WHEN mode = 'HUMAN' THEN 0 ELSE 1 END ASC,
@@ -244,7 +250,7 @@ export class HandoverRepository {
     const rows = this.client.db
       .prepare(
         `SELECT * FROM (
-           SELECT * FROM chat_messages WHERE user_id = ? ORDER BY id DESC LIMIT ?
+           SELECT * FROM patient_chat_messages WHERE user_id = ? ORDER BY id DESC LIMIT ?
          ) ORDER BY id ASC`,
       )
       .all(userId, limit) as unknown as RawMessageRow[];
@@ -255,7 +261,7 @@ export class HandoverRepository {
     const nowIso = new Date(nowMs).toISOString();
     const row = this.client.db
       .prepare(
-        `SELECT COUNT(*) AS cnt FROM chat_sessions
+        `SELECT COUNT(*) AS cnt FROM patient_chat_rooms
          WHERE mode = 'HUMAN' AND user_id != 'admin-simulator'
            AND (expires_at IS NULL OR expires_at >= ?)`,
       )
@@ -266,7 +272,7 @@ export class HandoverRepository {
   public countTotalUnread(): number {
     const row = this.client.db
       .prepare(
-        `SELECT COALESCE(SUM(unread_count), 0) AS total FROM chat_sessions
+        `SELECT COALESCE(SUM(unread_count), 0) AS total FROM patient_chat_rooms
          WHERE user_id != 'admin-simulator'`,
       )
       .get() as { total: number };
@@ -276,7 +282,7 @@ export class HandoverRepository {
   public getLatestUserMessageId(): number {
     const row = this.client.db
       .prepare(
-        `SELECT COALESCE(MAX(id), 0) AS max_id FROM chat_messages
+        `SELECT COALESCE(MAX(id), 0) AS max_id FROM patient_chat_messages
          WHERE sender = 'user' AND user_id != 'admin-simulator'`,
       )
       .get() as { max_id: number };
@@ -289,11 +295,11 @@ export class HandoverRepository {
   public pruneOldChats(olderThanDays = 30): { deletedMessages: number; deletedSessions: number } {
     const cutoff = new Date(Date.now() - olderThanDays * 86_400_000).toISOString();
     const msgRes = this.client.db
-      .prepare('DELETE FROM chat_messages WHERE created_at < ?')
+      .prepare('DELETE FROM patient_chat_messages WHERE created_at < ?')
       .run(cutoff);
     const sessRes = this.client.db
       .prepare(
-        `DELETE FROM chat_sessions
+        `DELETE FROM patient_chat_rooms
          WHERE last_message_at < ? AND mode = 'BOT'`,
       )
       .run(cutoff);

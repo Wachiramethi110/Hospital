@@ -1,3 +1,10 @@
+/**
+ * @file frontend/src/app/page.tsx
+ * @description หน้าควบคุมหลักของระบบจัดการ LINE OA โรงพยาบาลกาฬสินธุ์ (Control Center)
+ *   - ตรวจสอบสถานะล็อกอินผู้ดูแล, จัดการแถบเมนูซ้ายแบบดรอปดาวน์และพับเก็บได้
+ *   - มีเมนูดรอปดาวน์สลับหน้าด่วนด้านบน, แจ้งเตือนเสียงเมื่อมีแชทผู้ป่วยเข้า และปุ่มค้นหาด่วน (Ctrl+K)
+ */
+
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -119,6 +126,7 @@ const NAV_ITEMS: NavMenuItem[] = [
     defaultSubTab: 'simulator',
     children: [
       { subTab: 'simulator', label: 'จำลองแชท LINE Simulator' },
+      { subTab: 'admins', label: 'บัญชีผู้ใช้งาน (Admins)' },
       { subTab: 'settings', label: 'ตั้งค่า รพ. & ฐานข้อมูล' },
     ],
   },

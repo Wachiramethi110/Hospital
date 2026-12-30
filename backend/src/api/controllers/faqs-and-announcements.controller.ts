@@ -96,7 +96,7 @@ export class KnowledgeController {
   public verifyAllFaqs = async () => {
     const nowIso = new Date().toISOString();
     const res = this.ctx.db.client.db
-      .prepare('UPDATE faqs SET verified = 1, updated_at = ? WHERE verified = 0')
+      .prepare('UPDATE faq_questions_answers SET verified = 1, updated_at = ? WHERE verified = 0')
       .run(nowIso);
     this.ctx.engine.refreshKnowledgeIndex();
     return { ok: true, updatedCount: Number(res.changes) };

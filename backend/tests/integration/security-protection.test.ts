@@ -239,10 +239,10 @@ describe('Security Hardening & Edge-Case Bug Fixes', () => {
     const oldIso = new Date(Date.now() - 45 * 86_400_000).toISOString();
     built.db.handover.ensureSession('U-old-user');
     built.db.client.db
-      .prepare('UPDATE chat_sessions SET last_message_at = ? WHERE user_id = ?')
+      .prepare('UPDATE patient_chat_rooms SET last_message_at = ? WHERE user_id = ?')
       .run(oldIso, 'U-old-user');
     built.db.client.db
-      .prepare('INSERT INTO chat_messages (user_id, sender, message_text, created_at) VALUES (?, ?, ?, ?)')
+      .prepare('INSERT INTO patient_chat_messages (user_id, sender, message_text, created_at) VALUES (?, ?, ?, ?)')
       .run('U-old-user', 'user', 'ข้อความเก่ามาก', oldIso);
 
     const pruned = built.db.handover.pruneOldChats(30);

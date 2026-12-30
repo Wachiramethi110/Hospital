@@ -15,13 +15,16 @@ export class UnauthorizedError extends Error {
 }
 
 export async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const hasBody = options.body !== undefined && options.body !== null;
+  const mergedHeaders: Record<string, string> = {
+    ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
+    ...((options.headers as Record<string, string> | undefined) || {}),
+  };
+
   const res = await fetch(url, {
-    credentials: 'same-origin',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options.headers || {}),
-    },
     ...options,
+    credentials: 'same-origin',
+    headers: mergedHeaders,
   });
 
   if (res.status === 401 && !url.includes('/login')) {
@@ -33,9 +36,11 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
     const errMsg =
       typeof data?.error === 'string'
         ? data.error
-        : data?.error
-          ? JSON.stringify(data.error)
-          : `HTTP ${res.status}`;
+        : typeof data?.message === 'string'
+          ? data.message
+          : data?.error
+            ? JSON.stringify(data.error)
+            : `HTTP ${res.status}`;
     throw new Error(errMsg);
   }
   return data as T;

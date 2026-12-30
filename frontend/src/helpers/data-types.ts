@@ -210,4 +210,15 @@ export interface DatabaseStats {
   tableCounts: Record<string, number>;
 }
 
+export interface AdminUser {
+  id: number;
+  username: string;
+  display_name: string;
+  role: 'admin' | 'staff';
+  is_active: boolean;
+  last_login_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export type WorkspaceId = 'overview' | 'livechat' | 'clinics' | 'knowledge' | 'system';

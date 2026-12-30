@@ -1,10 +1,12 @@
+/**
+ * @file backend/src/line-messaging/rich-menu-6-buttons.ts
+ * @description โครงสร้างเมนู 6 ช่อง (Rich Menu ขนาด 2500 x 1686 px) สำหรับ LINE OA โรงพยาบาลกาฬสินธุ์
+ *   แถวบน: เช็คเปิด-ปิดตอนนี้ | ตารางคลินิก / วันทำการ | คลินิกนอกเวลา SMC
+ *   แถวล่าง: วันหยุด & ประกาศ | เบอร์โทร & แผนที่ | ฉุกเฉิน / เจ้าหน้าที่
+ */
+
 import type { messagingApi } from '@line/bot-sdk';
 
-/**
- * 6-tile Rich Menu specification (2500 x 1686 px) for Kalasin Hospital LINE OA.
- * Row 1: Open Now | Clinics Schedule | After-hours SMC
- * Row 2: Holidays & Notices | Contact & Map | Emergency / Staff
- */
 export const KALASIN_RICH_MENU_CONFIG: messagingApi.RichMenuRequest = {
   size: {
     width: 2500,

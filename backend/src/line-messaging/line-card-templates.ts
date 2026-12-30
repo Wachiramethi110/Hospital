@@ -1,3 +1,10 @@
+/**
+ * @file backend/src/line-messaging/line-card-templates.ts
+ * @description ตัวสร้างการ์ดข้อความสวยงามสำหรับ LINE (Flex Message Templates)
+ *   แปลง BotReplyPlan ให้เป็นหน้าตาการ์ดที่อ่านง่ายบนมือถือ เช่น การ์ดฉุกเฉิน 1669,
+ *   การ์ดสถานะเปิด-ปิดสด, การ์ดรายละเอียดคลินิก, เมนูคลินิกทั้งหมด และการ์ดติดต่อแผนที่
+ */
+
 import type { messagingApi } from '@line/bot-sdk';
 import type { AnnouncementRecord } from '../database/database-types.js';
 import type { BotReplyPlan } from '../chatbot/reply-plan-types.js';

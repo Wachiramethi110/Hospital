@@ -1,3 +1,9 @@
+/**
+ * @file frontend/src/screens/DashboardPage.tsx
+ * @description หน้าภาพรวมระบบ (Dashboard Overview) แสดงสถานะคลินิกที่เปิดอยู่ตอนนี้,
+ *   จำนวนแชทที่รอเจ้าหน้าที่, สถิติการตอบคำถาม, สถานะระบบ 24/7 และประวัติคำถามล่าสุด
+ */
+
 'use client';
 
 import React, { useState } from 'react';

@@ -1,3 +1,9 @@
+/**
+ * @file backend/src/chatbot/thai-time/thai-clock.ts
+ * @description ตัวช่วยคำนวณวัน-เวลาตามเขตเวลาประเทศไทย (Asia/Bangkok, UTC+7)
+ *   เพื่อให้บอทตอบสถานะเปิด-ปิดได้ตรงเวลาจริงเสมอ แม้เซิร์ฟเวอร์จะตั้งเป็น UTC
+ */
+
 export const BANGKOK_TZ = 'Asia/Bangkok';
 
 export const THAI_WEEKDAY_NAMES = [

@@ -1,3 +1,10 @@
+/**
+ * @file backend/src/chatbot/faq-search/faq-search-engine.ts
+ * @description ระบบค้นหาคำถาม-คำตอบภาษาไทยความเร็วสูง (BM25 + Keyword Scoring)
+ *   - ค้นหาคำตอบตรงประเด็นโดยไม่เสียค่า AI
+ *   - คัดกรองเฉพาะข้อมูลที่เกี่ยวข้องที่สุด 5–10 อันดับแรก (Top-K Context) ส่งให้ Gemini AI
+ */
+
 import type { DatabaseContext } from '../../database/index.js';
 import type { ClinicWithSchedules, FaqRecord } from '../../database/database-types.js';
 import { normalizeThaiText, tokenizeThai } from './thai-word-splitter.js';

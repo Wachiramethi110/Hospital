@@ -1526,9 +1526,9 @@ export function syncOfficialHospitalData(client: SqliteClient): {
   const nowIso = new Date().toISOString();
 
   client.transaction(() => {
-    // 1. Sync Hospital Settings (อัปเดตค่าพื้นฐานและข้อความต้อนรับตามแนวทาง PDPA + 1669)
+    // 1. Sync Hospital Info (อัปเดตค่าพื้นฐานและข้อความต้อนรับตามแนวทาง PDPA + 1669)
     const upsertSetting = client.db.prepare(
-      `INSERT INTO hospital_settings (key, value, updated_at)
+      `INSERT INTO hospital_info (key, value, updated_at)
        VALUES (?, ?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
     );
@@ -1559,9 +1559,9 @@ export function syncOfficialHospitalData(client: SqliteClient): {
         updated_at = excluded.updated_at`,
     );
 
-    const clearSchedules = client.db.prepare('DELETE FROM clinic_schedules WHERE clinic_id = ?');
+    const clearSchedules = client.db.prepare('DELETE FROM clinic_open_hours WHERE clinic_id = ?');
     const insertSchedule = client.db.prepare(
-      `INSERT INTO clinic_schedules (
+      `INSERT INTO clinic_open_hours (
         clinic_id, day_of_week, session_label, open_time, close_time, last_reg_time, is_closed
       ) VALUES (?, ?, ?, ?, ?, ?, 0)`,
     );
@@ -1601,7 +1601,7 @@ export function syncOfficialHospitalData(client: SqliteClient): {
 
     // 3. Sync Thai Official Holidays (2569–2570)
     const upsertHoliday = client.db.prepare(
-      `INSERT INTO holidays (date, name_th, is_official_holiday, notes_th, updated_at)
+      `INSERT INTO public_holidays (date, name_th, is_official_holiday, notes_th, updated_at)
        VALUES (?, ?, 1, ?, ?)
        ON CONFLICT(date) DO UPDATE SET
          name_th = excluded.name_th,
@@ -1622,22 +1622,22 @@ export function syncOfficialHospitalData(client: SqliteClient): {
       'เช็คคิวตรวจหรือเลื่อนนัดแพทย์ได้ช่องทางไหนบ้าง?',
       'โรงพยาบาลกาฬสินธุ์ตั้งอยู่ที่ไหน เบอร์โทรติดต่ออะไร?',
     ];
-    const deleteLegacyFaq = client.db.prepare('DELETE FROM faqs WHERE question_th = ?');
+    const deleteLegacyFaq = client.db.prepare('DELETE FROM faq_questions_answers WHERE question_th = ?');
     for (const q of legacySeedQuestions) {
       deleteLegacyFaq.run(q);
     }
 
     const findFaqByPrefix = client.db.prepare(
-      'SELECT id, verified FROM faqs WHERE question_th LIKE ? LIMIT 1',
+      'SELECT id, verified FROM faq_questions_answers WHERE question_th LIKE ? LIMIT 1',
     );
     const updateFaqStmt = client.db.prepare(
-      `UPDATE faqs SET
+      `UPDATE faq_questions_answers SET
         category = ?, question_th = ?, keywords_json = ?, answer_th = ?,
         related_clinic_id = ?, updated_at = ?
        WHERE id = ?`,
     );
     const insertFaqStmt = client.db.prepare(
-      `INSERT INTO faqs (
+      `INSERT INTO faq_questions_answers (
         category, question_th, keywords_json, answer_th, related_clinic_id, verified, is_active, updated_at
       ) VALUES (?, ?, ?, ?, ?, 0, 1, ?)`,
     );
@@ -1675,10 +1675,10 @@ export function syncOfficialHospitalData(client: SqliteClient): {
     client.db.prepare('SELECT COUNT(*) AS cnt FROM clinics').get() as { cnt: number }
   ).cnt;
   const holidaysCount = (
-    client.db.prepare('SELECT COUNT(*) AS cnt FROM holidays').get() as { cnt: number }
+    client.db.prepare('SELECT COUNT(*) AS cnt FROM public_holidays').get() as { cnt: number }
   ).cnt;
   const faqsCount = (
-    client.db.prepare('SELECT COUNT(*) AS cnt FROM faqs').get() as { cnt: number }
+    client.db.prepare('SELECT COUNT(*) AS cnt FROM faq_questions_answers').get() as { cnt: number }
   ).cnt;
 
   return { clinicsCount, holidaysCount, faqsCount };

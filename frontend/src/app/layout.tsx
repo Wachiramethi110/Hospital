@@ -1,3 +1,9 @@
+/**
+ * @file frontend/src/app/layout.tsx
+ * @description โครงหน้าหลัก (Root Layout) ของระบบจัดการหลังบ้าน Next.js 15
+ *   กำหนดภาษาไทย, Metadata, ฟอนต์ และสคริปต์โหลดธีมมืด/สว่างทันทีเพื่อกันจอกระพริบ
+ */
+
 import type { Metadata } from 'next';
 import './globals.css';
 

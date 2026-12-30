@@ -1,3 +1,11 @@
+/**
+ * @file backend/src/chatbot/safety/emergency-1669-detector.ts
+ * @description ตัวกรองความปลอดภัยด่านหน้า (Pre-processing & Triage Guard):
+ *   1. ดักจับอาการฉุกเฉินวิกฤตทั้งภาษากลางและภาษาอีสาน เพื่อแจ้งโทร 1669 ทันทีโดยไม่ผ่าน AI
+ *   2. ตรวจจับเลขบัตรประชาชน 13 หลัก หรือเลข HN ที่ผู้ป่วยเผลอส่งมาในแชทสาธารณะ (PDPA)
+ *   3. ปิดบังข้อมูลส่วนบุคคล (Masking) ก่อนบันทึกลงตาราง unanswered_logs
+ */
+
 export interface EmergencyDetectionResult {
   isEmergency: boolean;
   matchedKeywords: string[];

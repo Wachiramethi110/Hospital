@@ -1,3 +1,10 @@
+/**
+ * @file frontend/src/screens/LiveChatPage.tsx
+ * @description หน้าศูนย์แชทสดผู้ป่วย (Bot + Human Handover)
+ *   - มีโหมดขยายอ่านแชทเต็มจอ, ปรับขนาดตัวอักษรใหญ่, เมนูดรอปดาวน์ข้อความด่วน/ส่งการ์ดคลินิก
+ *   - ช่องพิมพ์ตอบขยายสูงอัตโนมัติ (กด Enter ส่งทันที) และปุ่มพักบอท/คืนให้บอทดูแลต่อ
+ */
+
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';

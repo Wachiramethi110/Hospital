@@ -1,3 +1,11 @@
+/**
+ * @file backend/src/line-messaging/line-api-sender.ts
+ * @description ตัวเชื่อมต่อ LINE Messaging API SDK สำหรับ:
+ *   - ตรวจสอบลายเซ็น HMAC-SHA256 จาก LINE Webhook
+ *   - ตอบกลับข้อความ (replyMessage) และส่งข้อความเชิงรุก (pushMessage สำหรับแชทสดเจ้าหน้าที่)
+ *   - ดึงชื่อและรูปโปรไฟล์ LINE ของผู้ป่วย
+ */
+
 import { messagingApi, validateSignature } from '@line/bot-sdk';
 
 export interface LineUserProfileInfo {
@@ -11,6 +19,7 @@ export interface LineReplySender {
   replyMessage(replyToken: string, messages: messagingApi.Message[]): Promise<void>;
   pushMessage(to: string, messages: messagingApi.Message[]): Promise<void>;
   getUserProfile(userId: string): Promise<LineUserProfileInfo | null>;
+  showLoadingAnimation?(userId: string, loadingSeconds?: number): Promise<void>;
 }
 
 export class LineBotClient implements LineReplySender {
@@ -70,6 +79,19 @@ export class LineBotClient implements LineReplySender {
       };
     } catch {
       return null;
+    }
+  }
+
+  /** แสดงแอนิเมชันจุดกำลังพิมพ์ (• • •) บนจอ LINE ทันทีฟรีโดยไม่เสียโควตาข้อความ เมื่อบอทกำลังประมวลผล AI */
+  public async showLoadingAnimation(userId: string, loadingSeconds = 5): Promise<void> {
+    if (!this.apiClient || !userId.startsWith('U')) return;
+    try {
+      await this.apiClient.showLoadingAnimation({
+        chatId: userId,
+        loadingSeconds: Math.min(60, Math.max(5, loadingSeconds)),
+      });
+    } catch {
+      // ไม่ให้กระทบการตอบกลับหลักหากเป็นแชทกลุ่มหรือเน็ตสะดุดชั่วคราว
     }
   }
 }

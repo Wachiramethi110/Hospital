@@ -18,6 +18,20 @@ export const adminRoutesPlugin: FastifyPluginAsync<ApiContext> = async (
   app: FastifyInstance,
   ctx: ApiContext,
 ) => {
+  // รองรับคำสั่ง DELETE/POST จากเบราว์เซอร์ที่ส่ง header Content-Type: application/json แต่ไม่มี body โดยไม่โยน 400 Empty JSON Body
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+    const raw = typeof body === 'string' ? body.trim() : '';
+    if (!raw) {
+      done(null, {});
+      return;
+    }
+    try {
+      done(null, JSON.parse(raw));
+    } catch (err) {
+      done(err as Error, undefined);
+    }
+  });
+
   const authCtrl = new AuthController(ctx);
   const dashboardCtrl = new DashboardController(ctx);
   const clinicCtrl = new ClinicController(ctx);
@@ -90,5 +104,11 @@ export const adminRoutesPlugin: FastifyPluginAsync<ApiContext> = async (
     protectedApp.post('/admin/api/db/optimize', databaseCtrl.optimize);
     protectedApp.get('/admin/api/backup', databaseCtrl.downloadBackup);
     protectedApp.post('/admin/api/restore', databaseCtrl.restoreBackup);
+
+    // ─── 7. Admin & Staff User Accounts (ตาราง admins — เปลี่ยนรหัส/เพิ่มผู้ใช้) ─
+    protectedApp.get('/admin/api/admins', authCtrl.listAdmins);
+    protectedApp.post('/admin/api/admins', authCtrl.createAdmin);
+    protectedApp.put('/admin/api/admins/:id', authCtrl.updateAdmin);
+    protectedApp.delete('/admin/api/admins/:id', authCtrl.deleteAdmin);
   });
 };

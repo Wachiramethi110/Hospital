@@ -1,3 +1,10 @@
+/**
+ * @file backend/src/chatbot/thai-time/thai-date-understanding.ts
+ * @description ตัวแปลงข้อความวัน-เวลาภาษาไทยและภาษาอีสานให้เป็นวันที่จริง (YYYY-MM-DD)
+ *   รองรับคำเช่น "ตอนนี้", "วันนี้/มื้อนี้", "พรุ่งนี้/มื้ออื่น", "มะรืน", "เสาร์-อาทิตย์",
+ *   วันที่แบบ พ.ศ. ("13 เม.ย. 2569") และชื่อวันหยุดราชการ ("สงกรานต์", "ปีใหม่")
+ */
+
 import type { HolidayRepository } from '../../database/queries/holiday-queries.js';
 import {
   addDaysToDateStr,

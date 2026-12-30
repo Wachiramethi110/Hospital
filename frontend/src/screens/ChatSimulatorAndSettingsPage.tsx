@@ -1,3 +1,9 @@
+/**
+ * @file frontend/src/screens/ChatSimulatorAndSettingsPage.tsx
+ * @description หน้าจำลองแชท LINE Simulator (รองรับจำลองวันเวลา Time-Travel)
+ *   พร้อมหน้าตั้งค่าข้อมูลโรงพยาบาล, สถานะระบบรัน 24 ชม. และเครื่องมือสำรอง/กู้คืนฐานข้อมูล
+ */
+
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
@@ -8,18 +14,24 @@ import {
   Copy,
   Database,
   Download,
+  Edit3,
+  KeyRound,
+  Plus,
   RefreshCw,
   Send,
   Settings,
   ShieldCheck,
   Smartphone,
   Terminal,
+  Trash2,
   Upload,
+  Users,
+  X,
 } from 'lucide-react';
 import { apiFetch } from '@/helpers/backend-api';
-import type { DatabaseStats, RuntimeStatus } from '@/helpers/data-types';
+import type { AdminUser, DatabaseStats, RuntimeStatus } from '@/helpers/data-types';
 
-export type SystemSubTab = 'simulator' | 'settings';
+export type SystemSubTab = 'simulator' | 'admins' | 'settings';
 
 interface SystemSimViewProps {
   runtimeStatus: RuntimeStatus | null;
@@ -146,8 +158,36 @@ export function SystemSimView({
   const [syncingWebhook, setSyncingWebhook] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Admin accounts (ตาราง admins)
+  const [admins, setAdmins] = useState<AdminUser[]>([]);
+  const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [savingAdmin, setSavingAdmin] = useState(false);
+  const [adminDraft, setAdminDraft] = useState<{
+    id?: number;
+    username: string;
+    password: string;
+    display_name: string;
+    role: 'admin' | 'staff';
+    is_active: boolean;
+  }>({
+    username: '',
+    password: '',
+    display_name: '',
+    role: 'admin',
+    is_active: true,
+  });
+
+  async function loadAdminsAndDbStats() {
+    apiFetch<AdminUser[]>('/admin/api/admins')
+      .then((res) => setAdmins(res))
+      .catch(() => {});
+    apiFetch<DatabaseStats>('/admin/api/db/stats')
+      .then((res) => setDbStats(res))
+      .catch(() => {});
+  }
+
   useEffect(() => {
-    if (subTab === 'simulator' || subTab === 'settings') {
+    if (subTab === 'simulator' || subTab === 'admins' || subTab === 'settings') {
       setActiveTab(subTab);
     }
   }, [subTab]);
@@ -156,9 +196,7 @@ export function SystemSimView({
     apiFetch<Record<string, string>>('/admin/api/settings')
       .then((res) => setSettings(res))
       .catch(() => {});
-    apiFetch<DatabaseStats>('/admin/api/db/stats')
-      .then((res) => setDbStats(res))
-      .catch(() => {});
+    void loadAdminsAndDbStats();
   }, []);
 
   async function runSimulation(opts: {
@@ -273,6 +311,21 @@ export function SystemSimView({
           >
             <Smartphone className="h-4 w-4" />
             <span>LINE Simulator</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('admins');
+              void loadAdminsAndDbStats();
+            }}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 font-medium transition-colors ${
+              activeTab === 'admins'
+                ? 'bg-white text-zinc-900 shadow-xs dark:bg-white/12 dark:text-white'
+                : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400'
+            }`}
+          >
+            <Users className="h-4 w-4" />
+            <span>บัญชีผู้ใช้งาน ({admins.length})</span>
           </button>
           <button
             type="button"
@@ -549,7 +602,163 @@ export function SystemSimView({
         </div>
       )}
 
-      {/* SUB-TAB 2: SETTINGS & DATABASE */}
+      {/* SUB-TAB 2: ADMIN & STAFF ACCOUNTS (ตาราง admins) */}
+      {activeTab === 'admins' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-white p-5 dark:border-white/[0.08] dark:bg-[#111216]">
+            <div className="flex items-start gap-3.5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-500/12 text-teal-600 dark:bg-teal-500/15 dark:text-teal-400">
+                <KeyRound className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-zinc-900 dark:text-white">
+                  จัดการบัญชีผู้ใช้งาน & รหัสผ่าน (ตาราง admins)
+                </h3>
+                <p className="mt-0.5 text-sm text-zinc-500 dark:text-zinc-400">
+                  ซิงก์อัตโนมัติกับตาราง <code className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-xs dark:bg-white/10">admins</code> ใน PostgreSQL 17 (DBeaver) และ SQLite — แก้รหัสหรือเพิ่มผู้ใช้จากหน้านี้หรือในฐานข้อมูลโดยตรงได้เลย
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void loadAdminsAndDbStats()}
+                className="pressable inline-flex h-10 items-center gap-1.5 rounded-xl border border-zinc-200 px-3.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-white/10 dark:text-zinc-200 dark:hover:bg-white/[0.06]"
+              >
+                <RefreshCw className="h-4 w-4" />
+                ซิงก์จาก DB
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminDraft({
+                    username: '',
+                    password: '',
+                    display_name: '',
+                    role: 'admin',
+                    is_active: true,
+                  });
+                  setAdminModalOpen(true);
+                }}
+                className="pressable inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-sm font-semibold text-white hover:bg-teal-500 dark:bg-teal-500 dark:text-zinc-950"
+              >
+                <Plus className="h-4 w-4" />
+                เพิ่มบัญชีผู้ใช้
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white dark:border-white/[0.08] dark:bg-[#111216]">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-zinc-100 bg-zinc-50/60 text-xs font-semibold text-zinc-500 dark:border-white/[0.07] dark:bg-white/[0.02]">
+                    <th className="px-5 py-3.5">ID</th>
+                    <th className="px-5 py-3.5">ชื่อผู้ใช้ (Username)</th>
+                    <th className="px-5 py-3.5">ชื่อแสดงผล</th>
+                    <th className="px-5 py-3.5">สิทธิ์</th>
+                    <th className="px-5 py-3.5">สถานะ</th>
+                    <th className="px-5 py-3.5">เข้าใช้งานล่าสุด</th>
+                    <th className="px-5 py-3.5 text-right">จัดการ</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-100 dark:divide-white/[0.06]">
+                  {admins.map((u) => (
+                    <tr key={u.id} className="hover:bg-zinc-50/70 dark:hover:bg-white/[0.02]">
+                      <td className="tabular-nums px-5 py-4 text-zinc-400">#{u.id}</td>
+                      <td className="px-5 py-4 font-mono text-[15px] font-bold text-zinc-900 dark:text-white">
+                        {u.username}
+                      </td>
+                      <td className="px-5 py-4 text-zinc-700 dark:text-zinc-200">
+                        {u.display_name || u.username}
+                      </td>
+                      <td className="px-5 py-4">
+                        <span
+                          className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
+                            u.role === 'admin'
+                              ? 'bg-teal-500/12 text-teal-700 dark:text-teal-300'
+                              : 'bg-zinc-100 text-zinc-600 dark:bg-white/[0.08] dark:text-zinc-300'
+                          }`}
+                        >
+                          {u.role === 'admin' ? 'ผู้ดูแลระบบ (Admin)' : 'เจ้าหน้าที่ (Staff)'}
+                        </span>
+                      </td>
+                      <td className="px-5 py-4">
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                            u.is_active
+                              ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
+                              : 'bg-rose-500/12 text-rose-600 dark:text-rose-400'
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              u.is_active ? 'bg-emerald-500' : 'bg-rose-500'
+                            }`}
+                          />
+                          {u.is_active ? 'เปิดใช้งาน' : 'ระงับบัญชี'}
+                        </span>
+                      </td>
+                      <td className="tabular-nums px-5 py-4 text-xs text-zinc-500">
+                        {u.last_login_at
+                          ? new Date(u.last_login_at).toLocaleString('th-TH', {
+                              day: 'numeric',
+                              month: 'short',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : 'ยังไม่เคยเข้าใช้'}
+                      </td>
+                      <td className="px-5 py-4 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAdminDraft({
+                                id: u.id,
+                                username: u.username,
+                                password: '',
+                                display_name: u.display_name || '',
+                                role: u.role,
+                                is_active: u.is_active,
+                              });
+                              setAdminModalOpen(true);
+                            }}
+                            className="pressable inline-flex h-8.5 items-center gap-1.5 rounded-xl border border-zinc-200 px-3 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 dark:border-white/10 dark:text-zinc-200 dark:hover:bg-white/[0.06]"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            เปลี่ยนรหัส / แก้ไข
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!window.confirm(`ยืนยันการลบบัญชีผู้ใช้ "${u.username}"?`)) return;
+                              try {
+                                await apiFetch(`/admin/api/admins/${u.id}`, { method: 'DELETE' });
+                                await loadAdminsAndDbStats();
+                                onToast(`ลบบัญชี "${u.username}" เรียบร้อย`);
+                              } catch (err) {
+                                onToast(err instanceof Error ? err.message : 'ลบบัญชีไม่สำเร็จ');
+                              }
+                            }}
+                            className="pressable inline-flex h-8.5 w-8.5 items-center justify-center rounded-xl text-zinc-400 hover:bg-rose-500/10 hover:text-rose-500"
+                            title="ลบบัญชีผู้ใช้"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-TAB 3: SETTINGS & DATABASE */}
       {activeTab === 'settings' && (
         <div className="space-y-5">
           <div className="rounded-2xl border border-zinc-200/80 bg-white p-6 dark:border-white/[0.08] dark:bg-[#111216]">
@@ -737,7 +946,13 @@ export function SystemSimView({
                 </div>
 
                 {dbStats && (
-                  <div className="grid grid-cols-3 gap-2 rounded-xl border border-zinc-100 bg-zinc-50/70 p-3.5 text-center dark:border-white/[0.07] dark:bg-white/[0.025]">
+                  <div className="grid grid-cols-4 gap-2 rounded-xl border border-zinc-100 bg-zinc-50/70 p-3.5 text-center dark:border-white/[0.07] dark:bg-white/[0.025]">
+                    <div>
+                      <div className="tabular-nums text-base font-bold text-zinc-900 dark:text-white">
+                        {dbStats.tableCounts.admins ?? admins.length}
+                      </div>
+                      <div className="text-xs text-zinc-500">ผู้ดูแล</div>
+                    </div>
                     <div>
                       <div className="tabular-nums text-base font-bold text-zinc-900 dark:text-white">
                         {dbStats.tableCounts.clinics ?? 0}
@@ -746,7 +961,7 @@ export function SystemSimView({
                     </div>
                     <div>
                       <div className="tabular-nums text-base font-bold text-zinc-900 dark:text-white">
-                        {dbStats.tableCounts.faqs ?? 0}
+                        {dbStats.tableCounts.faq_questions_answers ?? dbStats.tableCounts.faqs ?? 0}
                       </div>
                       <div className="text-xs text-zinc-500">FAQ</div>
                     </div>
@@ -754,7 +969,7 @@ export function SystemSimView({
                       <div className="tabular-nums text-base font-bold text-zinc-900 dark:text-white">
                         {dbStats.totalRows}
                       </div>
-                      <div className="text-xs text-zinc-500">รวม 11 ตาราง</div>
+                      <div className="text-xs text-zinc-500">รวม 13 ตาราง</div>
                     </div>
                   </div>
                 )}
@@ -819,9 +1034,164 @@ export function SystemSimView({
 
               <div className="mt-5 rounded-xl border border-zinc-100 bg-zinc-50/70 p-3.5 text-xs text-zinc-500 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-400">
                 <div>• SQLite Live: ./data/hospital.sqlite (สำรองรายวันอัตโนมัติ)</div>
-                <div className="mt-1">• PostgreSQL 17: localhost:5432 / kalasin_hospital</div>
+                <div className="mt-1">• PostgreSQL 17: localhost:5432 / kalasin_hospital (13 ตารางรวม admins)</div>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ADMIN USER MODAL (เพิ่มบัญชี / เปลี่ยนรหัสผ่านในตาราง admins) */}
+      {adminModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          onClick={() => setAdminModalOpen(false)}
+        >
+          <div
+            className="modal-animate w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/[0.1] dark:bg-[#14151b]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-5 flex items-center justify-between">
+              <h3 className="text-lg font-bold text-zinc-900 dark:text-white">
+                {adminDraft.id ? 'แก้ไขบัญชีผู้ใช้ / เปลี่ยนรหัสผ่าน' : 'เพิ่มบัญชีผู้ใช้งานใหม่'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setAdminModalOpen(false)}
+                className="text-zinc-400 hover:text-zinc-700 dark:hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setSavingAdmin(true);
+                try {
+                  if (adminDraft.id) {
+                    const payload: Record<string, unknown> = {
+                      username: adminDraft.username.trim(),
+                      display_name: adminDraft.display_name.trim(),
+                      role: adminDraft.role,
+                      is_active: adminDraft.is_active,
+                    };
+                    if (adminDraft.password.trim()) {
+                      payload.password = adminDraft.password;
+                    }
+                    await apiFetch(`/admin/api/admins/${adminDraft.id}`, {
+                      method: 'PUT',
+                      body: JSON.stringify(payload),
+                    });
+                    onToast('อัปเดตบัญชีผู้ใช้และรหัสผ่านเรียบร้อย');
+                  } else {
+                    await apiFetch('/admin/api/admins', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        username: adminDraft.username.trim(),
+                        password: adminDraft.password,
+                        display_name: adminDraft.display_name.trim(),
+                        role: adminDraft.role,
+                        is_active: adminDraft.is_active,
+                      }),
+                    });
+                    onToast('เพิ่มบัญชีผู้ใช้งานใหม่เรียบร้อย');
+                  }
+                  setAdminModalOpen(false);
+                  await loadAdminsAndDbStats();
+                } catch (err) {
+                  onToast(err instanceof Error ? err.message : 'บันทึกไม่สำเร็จ');
+                } finally {
+                  setSavingAdmin(false);
+                }
+              }}
+              className="space-y-4 text-sm"
+            >
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-zinc-500">
+                  ชื่อผู้ใช้สำหรับล็อกอิน (Username)
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={adminDraft.username}
+                  onChange={(e) => setAdminDraft({ ...adminDraft, username: e.target.value })}
+                  placeholder="เช่น Admin หรือ nurse01"
+                  className="h-10 w-full rounded-xl border border-zinc-200 bg-transparent px-3.5 font-mono outline-none focus:border-teal-500 dark:border-white/10 dark:bg-[#161821]"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-zinc-500">
+                  {adminDraft.id ? 'รหัสผ่านใหม่ (เว้นว่างไว้หากไม่ต้องการเปลี่ยน)' : 'รหัสผ่าน (Password)'}
+                </label>
+                <input
+                  type="text"
+                  required={!adminDraft.id}
+                  minLength={3}
+                  value={adminDraft.password}
+                  onChange={(e) => setAdminDraft({ ...adminDraft, password: e.target.value })}
+                  placeholder={adminDraft.id ? 'กรอกรหัสผ่านใหม่เพื่อเปลี่ยน...' : 'กรอกรหัสผ่านอย่างน้อย 3 ตัวอักษร'}
+                  className="h-10 w-full rounded-xl border border-zinc-200 bg-transparent px-3.5 font-mono outline-none focus:border-teal-500 dark:border-white/10 dark:bg-[#161821]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-zinc-500">ชื่อแสดงผล</label>
+                  <input
+                    type="text"
+                    value={adminDraft.display_name}
+                    onChange={(e) => setAdminDraft({ ...adminDraft, display_name: e.target.value })}
+                    placeholder="เช่น พยาบาลประชาสัมพันธ์"
+                    className="h-10 w-full rounded-xl border border-zinc-200 bg-transparent px-3.5 outline-none focus:border-teal-500 dark:border-white/10 dark:bg-[#161821]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-zinc-500">ระดับสิทธิ์</label>
+                  <select
+                    value={adminDraft.role}
+                    onChange={(e) =>
+                      setAdminDraft({ ...adminDraft, role: e.target.value as 'admin' | 'staff' })
+                    }
+                    className="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 outline-none focus:border-teal-500 dark:border-white/10 dark:bg-[#161821]"
+                  >
+                    <option value="admin">ผู้ดูแลระบบ (Admin)</option>
+                    <option value="staff">เจ้าหน้าที่ (Staff)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-2">
+                <label className="inline-flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={adminDraft.is_active}
+                    onChange={(e) => setAdminDraft({ ...adminDraft, is_active: e.target.checked })}
+                    className="h-4 w-4 accent-teal-500"
+                  />
+                  <span className="font-medium">เปิดใช้งานบัญชีนี้</span>
+                </label>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAdminModalOpen(false)}
+                    className="pressable h-10 rounded-xl border border-zinc-200 px-4 font-medium dark:border-white/10"
+                  >
+                    ยกเลิก
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingAdmin}
+                    className="pressable h-10 rounded-xl bg-teal-600 px-5 font-semibold text-white hover:bg-teal-500 disabled:opacity-50 dark:bg-teal-500 dark:text-zinc-950"
+                  >
+                    {savingAdmin ? 'กำลังบันทึก...' : 'บันทึกบัญชี'}
+                  </button>
+                </div>
+              </div>
+            </form>
           </div>
         </div>
       )}

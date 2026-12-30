@@ -1,12 +1,15 @@
+/**
+ * @file scripts/line-oa/upload-rich-menu.ts
+ * @description สคริปต์สร้างและอัปโหลดเมนู 6 ช่อง (Rich Menu) ขึ้น LINE Official Account
+ *   (คำสั่ง: npm run line:richmenu)
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import { messagingApi } from '@line/bot-sdk';
 import { loadEnv } from '../../backend/src/settings/env-config.js';
 import { KALASIN_RICH_MENU_CONFIG } from '../../backend/src/line-messaging/rich-menu-6-buttons.js';
 
-/**
- * Deploy the 6-tile Rich Menu to LINE OA (`npm run line:richmenu`).
- */
 async function main(): Promise<void> {
   const env = loadEnv();
   if (!env.LINE_CHANNEL_ACCESS_TOKEN) {

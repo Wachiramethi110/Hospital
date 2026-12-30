@@ -16,6 +16,24 @@ export const loginBodySchema = z.object({
   password: z.string().min(1),
 });
 
+/** ข้อมูลสร้างบัญชีผู้ดูแล/เจ้าหน้าที่ใหม่ลงตาราง admins */
+export const createAdminUserSchema = z.object({
+  username: z.string().trim().min(2, 'ชื่อผู้ใช้ต้องมีอย่างน้อย 2 ตัวอักษร').max(50),
+  password: z.string().min(3, 'รหัสผ่านต้องมีอย่างน้อย 3 ตัวอักษร').max(120),
+  display_name: z.string().trim().max(100).optional().default(''),
+  role: z.enum(['admin', 'staff']).optional().default('admin'),
+  is_active: z.boolean().optional().default(true),
+});
+
+/** ข้อมูลแก้ไขบัญชีผู้ดูแลหรือเปลี่ยนรหัสผ่านในตาราง admins */
+export const updateAdminUserSchema = z.object({
+  username: z.string().trim().min(2, 'ชื่อผู้ใช้ต้องมีอย่างน้อย 2 ตัวอักษร').max(50).optional(),
+  password: z.string().max(120).optional(),
+  display_name: z.string().trim().max(100).optional(),
+  role: z.enum(['admin', 'staff']).optional(),
+  is_active: z.boolean().optional(),
+});
+
 /** ข้อมูลตั้งค่า Webhook สาธารณะ */
 export const syncWebhookSchema = z.object({
   publicUrl: z.string().url().optional(),

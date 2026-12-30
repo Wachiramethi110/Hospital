@@ -1,3 +1,9 @@
+/**
+ * @file frontend/src/screens/ClinicsAndHolidaysPage.tsx
+ * @description หน้าจัดการคลินิก, ตารางเวลาเปิด-ปิดรายสัปดาห์, ปฏิทินวันหยุดราชการ,
+ *   วันปิด/เปิดพิเศษเฉพาะวัน และประกาศแจ้งเตือนผู้ป่วย
+ */
+
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';

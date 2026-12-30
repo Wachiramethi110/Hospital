@@ -34,7 +34,7 @@ $Settings = New-ScheduledTaskSettingsSet `
   -DontStopIfGoingOnBatteries `
   -StartWhenAvailable `
   -ExecutionTimeLimit ([TimeSpan]::Zero) `
-  -MultipleInstances Parallel
+  -MultipleInstances IgnoreNew
 
 Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings -Force | Out-Null
 Write-Host "✅ ลงทะเบียน Windows Task Scheduler Watchdog ($TaskName) ตรวจเช็คและปลุกบอทอัตโนมัติทุก 5 นาทีตลอด 24 ชม."

@@ -134,6 +134,24 @@ describe('Admin REST API & Simulator (/admin/api/*)', () => {
     expect(simAnswered.statusCode).toBe(200);
     expect(simAnswered.json().stage).toBe('STAGE_2_FAQ');
     expect(simAnswered.json().plan.plainText).toContain('ร้านค้าสวัสดิการ');
+
+    // 4) Dismissing an unanswered query via DELETE with Content-Type: application/json and empty body succeeds (no 400 Bad Request!)
+    const simUnknown2 = await built.app.inject({
+      method: 'POST',
+      url: '/admin/api/simulate',
+      headers: { cookie: sessionCookie },
+      payload: { message: 'มีบริการซักอบรีดเสื้อผ้าญาติผู้ป่วยไหม' },
+    });
+    const dismissRes = await built.app.inject({
+      method: 'DELETE',
+      url: `/admin/api/unanswered/${simUnknown2.json().logId}`,
+      headers: {
+        cookie: sessionCookie,
+        'content-type': 'application/json',
+      },
+    });
+    expect(dismissRes.statusCode).toBe(200);
+    expect(dismissRes.json()).toEqual({ ok: true });
   });
 
   it('exports and restores full JSON backup cleanly', async () => {
@@ -203,6 +221,8 @@ describe('Admin REST API & Simulator (/admin/api/*)', () => {
     expect(statsRes.statusCode).toBe(200);
     const stats = statsRes.json();
     expect(stats.tableCounts.clinics).toBeGreaterThanOrEqual(10);
+    expect(stats.tableCounts.admins).toBeGreaterThanOrEqual(1);
+    expect(stats.tableCounts.faq_questions_answers).toBeGreaterThanOrEqual(20);
     expect(stats.totalRows).toBeGreaterThan(50);
 
     const optRes = await built.app.inject({
@@ -215,5 +235,72 @@ describe('Admin REST API & Simulator (/admin/api/*)', () => {
     expect(optRes.json().ok).toBe(true);
     expect(optRes.json().report.integrityOk).toBe(true);
     expect(optRes.json().report.foreignKeyViolations).toBe(0);
+  });
+
+  it('supports adding users, changing password directly in admins table or via API, and blocks deleting last admin', async () => {
+    // 1) Create a second staff account via API
+    const createRes = await built.app.inject({
+      method: 'POST',
+      url: '/admin/api/admins',
+      headers: { cookie: sessionCookie },
+      payload: {
+        username: 'nurse01',
+        password: 'nurse-pass-99',
+        display_name: 'พยาบาลห้องบัตร',
+        role: 'staff',
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const nurseId = createRes.json().id;
+
+    // 2) Login directly with the newly added account
+    const nurseLogin = await built.app.inject({
+      method: 'POST',
+      url: '/admin/api/login',
+      payload: { username: 'nurse01', password: 'nurse-pass-99' },
+    });
+    expect(nurseLogin.statusCode).toBe(200);
+    expect(nurseLogin.json().display_name).toBe('พยาบาลห้องบัตร');
+
+    // 3) Simulate direct database edit in DBeaver/SQLite: UPDATE admins SET password = '...'
+    built.db.client.db
+      .prepare('UPDATE admins SET password = ? WHERE username = ?')
+      .run('direct-db-pass-777', 'nurse01');
+
+    const oldPassTry = await built.app.inject({
+      method: 'POST',
+      url: '/admin/api/login',
+      payload: { username: 'nurse01', password: 'nurse-pass-99' },
+    });
+    expect(oldPassTry.statusCode).toBe(401);
+
+    const newPassTry = await built.app.inject({
+      method: 'POST',
+      url: '/admin/api/login',
+      payload: { username: 'nurse01', password: 'direct-db-pass-777' },
+    });
+    expect(newPassTry.statusCode).toBe(200);
+
+    // 4) Delete nurse01 -> allowed because primary 'admin' is still active
+    const delNurse = await built.app.inject({
+      method: 'DELETE',
+      url: `/admin/api/admins/${nurseId}`,
+      headers: { cookie: sessionCookie },
+    });
+    expect(delNurse.statusCode).toBe(200);
+
+    // 5) Trying to delete the last remaining active admin is blocked with 400
+    const listRes = await built.app.inject({
+      method: 'GET',
+      url: '/admin/api/admins',
+      headers: { cookie: sessionCookie },
+    });
+    const lastAdminId = listRes.json()[0].id;
+    const delLast = await built.app.inject({
+      method: 'DELETE',
+      url: `/admin/api/admins/${lastAdminId}`,
+      headers: { cookie: sessionCookie },
+    });
+    expect(delLast.statusCode).toBe(400);
   });
 });

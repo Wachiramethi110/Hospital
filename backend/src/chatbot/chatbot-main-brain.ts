@@ -1,3 +1,12 @@
+/**
+ * @file backend/src/chatbot/chatbot-main-brain.ts
+ * @description สมองหลักของแชทบอทแบบไฮบริด 4 ชั้น (Hybrid Bot Engine):
+ *   - Stage 0: ดักจับคำฉุกเฉินทางการแพทย์ (1669) และป้องกันข้อมูลส่วนบุคคล (PDPA Guard)
+ *   - Stage 1: คำนวณเวลาเปิด-ปิดจริง, วันหยุดราชการ, ปุ่มเมนู และโหมดพักบอทคุยกับเจ้าหน้าที่
+ *   - Stage 2: ค้นหาคำตอบจากคลังความรู้ FAQ 27 หมวดหมู่ (BM25 + คำพ้องภาษาอีสาน)
+ *   - Stage 3: เรียก Google Gemini AI โดยยึดเฉพาะข้อมูลโรงพยาบาลจริง + ระบบ Active Learning ([UNKNOWN])
+ */
+
 import type { DatabaseContext } from '../database/index.js';
 import type { AnnouncementRecord, PipelineStage } from '../database/database-types.js';
 import type { AiResponder } from './ai-assistant/gemini-ai-helper.js';
@@ -28,6 +37,8 @@ export interface HandleMessageInput {
   postbackData?: string;
   eventType?: 'message' | 'postback' | 'follow';
   nowOverride?: Date;
+  /** เรียกแบบไม่บล็อกทันทีเมื่อคำถามส่งต่อถึง Stage 3 AI เพื่อแสดงสถานะกำลังพิมพ์ใน LINE */
+  onAiThinking?: () => void;
 }
 
 export class HybridBotEngine {
@@ -272,6 +283,8 @@ export class HybridBotEngine {
     let aiMarkedUnknown = false;
     let aiCleanFallbackMessage = '';
     if (this.ai.isConfigured()) {
+      // แจ้ง LINE ให้ขึ้นจุดกำลังพิมพ์ (• • •) ทันทีแบบไม่หน่วงเวลา เฉพาะคำถามที่ต้องให้ AI ช่วยเรียบเรียง
+      input.onAiThinking?.();
       const todaySnapshot = this.scheduleEngine.evaluateHospitalSnapshot(now, now.date, 'NOW');
       const liveSummary = this.buildCompactLiveContext(todaySnapshot, clinics);
       const announcements = this.db.knowledge.getActiveAnnouncementsForDate(now.date);

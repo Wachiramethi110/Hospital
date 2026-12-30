@@ -1,9 +1,33 @@
+/**
+ * @file backend/src/database/database-types.ts
+ * @description นิยามโครงสร้างข้อมูล (TypeScript Types) ของทุกตารางในฐานข้อมูลโรงพยาบาล
+ */
+
 export type ClinicCategory =
   | 'emergency'
   | 'general'
   | 'smc'
   | 'specialty'
   | 'support';
+
+export type AdminRole = 'admin' | 'staff';
+
+/** ข้อมูลบัญชีผู้ดูแลระบบและเจ้าหน้าที่ (ตาราง admins — ไม่ส่งรหัสผ่านออกทาง API รายชื่อ) */
+export interface AdminPublicRecord {
+  id: number;
+  username: string;
+  display_name: string;
+  role: AdminRole;
+  is_active: boolean;
+  last_login_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** ข้อมูลบัญชีผู้ดูแลฉบับเต็มภายในฐานข้อมูล (รวมฟิลด์ password สำหรับซิงก์) */
+export interface AdminFullRecord extends AdminPublicRecord {
+  password: string;
+}
 
 export type HolidayPolicy = 'closed' | 'open_24h' | 'weekend_hours' | 'custom';
 

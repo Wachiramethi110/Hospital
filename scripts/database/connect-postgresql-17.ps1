@@ -51,7 +51,7 @@ if ("$exists".Trim() -ne '1') {
   Write-Host "✅ สร้างฐานข้อมูล $DbName เรียบร้อย" -ForegroundColor Green
 }
 
-Write-Host "4/4 กำลังนำเข้าตารางทั้ง 11 ตาราง + SQL Views เข้า $DbName..."
+Write-Host "4/4 กำลังนำเข้าตารางทั้ง 13 ตาราง (รวมตาราง admins) + SQL Views เข้า $DbName..."
 & (Join-Path $PgBin 'psql.exe') -U postgres -h 127.0.0.1 -p 5432 -d $DbName -v ON_ERROR_STOP=1 -f $SqlFile | Out-Null
 
 Write-Host ''

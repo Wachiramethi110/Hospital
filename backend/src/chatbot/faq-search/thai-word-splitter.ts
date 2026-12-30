@@ -1,3 +1,9 @@
+/**
+ * @file backend/src/chatbot/faq-search/thai-word-splitter.ts
+ * @description ตัวตัดคำภาษาไทยและพจนานุกรมคำพ้องความหมาย (รองรับภาษาพูดและภาษาอีสาน)
+ *   ใช้ Intl.Segmenter มาตรฐานของ Node.js เพื่อความเร็วสูงและไม่ต้องพึ่งไลบรารีภายนอก
+ */
+
 const thaiSegmenter = new Intl.Segmenter('th', { granularity: 'word' });
 
 const THAI_STOPWORDS = new Set([

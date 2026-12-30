@@ -1,3 +1,8 @@
+/**
+ * @file frontend/src/screens/LoginPage.tsx
+ * @description หน้าเข้าสู่ระบบสำหรับเจ้าหน้าที่ผู้ดูแล (Admin Login)
+ */
+
 'use client';
 
 import React, { useState } from 'react';

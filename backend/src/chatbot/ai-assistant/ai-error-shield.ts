@@ -1,5 +1,14 @@
+/**
+ * @file backend/src/chatbot/ai-assistant/ai-error-shield.ts
+ * @description ระบบตัดวงจรป้องกัน AI ล่มหรือค้าง (Circuit Breaker)
+ *   - ปกติ (CLOSED): ส่งคำถามเข้า Gemini AI ได้ตามปกติ
+ *   - พักชั่วคราว (OPEN): หาก AI Error ติดกันครบกำหนด (ค่าเริ่มต้น 3 ครั้ง) จะหยุดเรียก AI 60 วินาทีเพื่อให้บอทตอบเร็วด้วยระบบ Fallback
+ *   - ทดลองเชื่อมต่อใหม่ (HALF_OPEN): เมื่อครบเวลาพัก จะลองส่ง 1 คำขอ หากสำเร็จจะกลับมาทำงานปกติ
+ */
+
 export type CircuitState = 'CLOSED' | 'OPEN' | 'HALF_OPEN';
 
+/** ข้อมูลสรุปสถานะ Circuit Breaker สำหรับแสดงบนหน้าแดชบอร์ด */
 export interface CircuitBreakerSnapshot {
   state: CircuitState;
   failureCount: number;
@@ -19,6 +28,7 @@ export class CircuitBreaker {
     private readonly nowFn: () => number = () => Date.now(),
   ) {}
 
+  /** ตรวจสอบว่าตอนนี้สามารถยิงคำขอไปหา AI ได้หรือไม่ */
   public canRequest(): boolean {
     const now = this.nowFn();
     if (this.state === 'CLOSED') return true;
@@ -29,16 +39,18 @@ export class CircuitBreaker {
       }
       return false;
     }
-    // HALF_OPEN allows one probe
+    // โหมด HALF_OPEN อนุญาตให้ส่งทดสอบ 1 ครั้ง
     return true;
   }
 
+  /** บันทึกเมื่อเรียก AI สำเร็จ — รีเซ็ตตัวนับ Error กลับเป็นปกติ */
   public recordSuccess(): void {
     this.state = 'CLOSED';
     this.failureCount = 0;
     this.openedUntilMs = 0;
   }
 
+  /** บันทึกเมื่อเรียก AI ล้มเหลว — หากเกินเกณฑ์จะเปิดตัดวงจรพักชั่วคราว */
   public recordFailure(): void {
     const now = this.nowFn();
     this.lastFailureMs = now;
@@ -50,8 +62,9 @@ export class CircuitBreaker {
     }
   }
 
+  /** คืนค่าสถานะปัจจุบันสำหรับหน้าตรวจสอบสุขภาพระบบ (/ready) */
   public getSnapshot(): CircuitBreakerSnapshot {
-    // Refresh transition display if cooldown expired
+    // อัปเดตสถานะเป็น HALF_OPEN อัตโนมัติหากหมดเวลาพักแล้ว
     if (this.state === 'OPEN' && this.nowFn() >= this.openedUntilMs) {
       this.state = 'HALF_OPEN';
     }

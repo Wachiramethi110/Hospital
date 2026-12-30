@@ -1,3 +1,9 @@
+/**
+ * @file frontend/src/screens/QuickSearchPopup.tsx
+ * @description หน้าต่างค้นหาด่วน (Command Palette — กด Ctrl+K)
+ *   ใช้กระโดดไปยังหน้าต่างๆ, ค้นหาคลินิก, เปิดห้องแชทผู้ป่วย หรือสั่งซิงค์ Webhook ได้ทันใจ
+ */
+
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';

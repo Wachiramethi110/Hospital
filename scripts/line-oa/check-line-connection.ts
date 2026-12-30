@@ -1,3 +1,9 @@
+/**
+ * @file scripts/line-oa/check-line-connection.ts
+ * @description สคริปต์ตรวจสอบความพร้อมการเชื่อมต่อ LINE OA และคีย์ Gemini API ในไฟล์ .env
+ *   (คำสั่ง: npm run line:check)
+ */
+
 import { messagingApi } from '@line/bot-sdk';
 import { loadEnv } from '../../backend/src/settings/env-config.js';
 

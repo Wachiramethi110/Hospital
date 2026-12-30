@@ -1,3 +1,10 @@
+/**
+ * @file backend/src/database/daily-auto-backup.ts
+ * @description ระบบสำรองฐานข้อมูลอัตโนมัติรายวันเป็นไฟล์ JSON (ฟรี 100%)
+ *   ครอบคลุมการตั้งค่าโรงพยาบาล, คลินิก, ตารางเวลา, วันหยุด, ประกาศ และคลัง FAQ
+ *   พร้อมลบไฟล์สำรองเก่าที่เกินกำหนด (ค่าเริ่มต้น 14 วัน) อัตโนมัติ
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseContext } from './index.js';
@@ -9,10 +16,7 @@ export interface BackupRunResult {
   prunedCount: number;
 }
 
-/**
- * Zero-cost automated daily JSON backup of all hospital settings, clinics, schedules,
- * holidays, overrides, announcements, and FAQs, with automatic N-day retention pruning.
- */
+/** รันสำรองข้อมูลประจำวัน หากมีไฟล์ของวันนี้แล้วจะข้ามโดยอัตโนมัติ (เว้นแต่ตั้ง forceOverwrite = true) */
 export function runDailyBackup(
   db: DatabaseContext,
   options?: { backupDir?: string; retentionDays?: number; forceOverwrite?: boolean },

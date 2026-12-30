@@ -1,3 +1,14 @@
+/**
+ * @file backend/src/chatbot/opening-hours/opening-hours-calculator.ts
+ * @description เครื่องคำนวณเวลาเปิด-ปิดคลินิกแบบเรียลไทม์ (Schedule Engine)
+ *   เรียงลำดับความสำคัญจากสูงสุดไปต่ำสุด:
+ *   1. ปิด/เปิดพิเศษเฉพาะคลินิกในวันนั้น (Clinic Override)
+ *   2. ปิด/เปิดพิเศษทั้งโรงพยาบาล (Hospital Override — ไม่ปิดห้องฉุกเฉิน 24 ชม.)
+ *   3. หน่วยบริการเปิด 24 ชั่วโมง (ห้องฉุกเฉิน ER)
+ *   4. กติกาวันหยุดราชการ/นักขัตฤกษ์ (Holiday Policy)
+ *   5. ตารางเวลาปกติรายสัปดาห์ (จ.–อา.)
+ */
+
 import type { DatabaseContext } from '../../database/index.js';
 import type {
   ClinicScheduleRecord,

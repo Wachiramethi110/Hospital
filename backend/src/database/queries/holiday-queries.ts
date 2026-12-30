@@ -1,3 +1,8 @@
+/**
+ * @file backend/src/database/queries/holiday-queries.ts
+ * @description ชุดคำสั่งฐานข้อมูลสำหรับจัดการปฏิทินวันหยุดราชการ/นักขัตฤกษ์ และค้นหาตามชื่อวันหยุด
+ */
+
 import type { SqliteClient } from '../sqlite-connection.js';
 import type { HolidayRecord } from '../database-types.js';
 
@@ -24,21 +29,21 @@ export class HolidayRepository {
 
   public listAll(): HolidayRecord[] {
     const rows = this.client.db
-      .prepare('SELECT * FROM holidays ORDER BY date ASC')
+      .prepare('SELECT * FROM public_holidays ORDER BY date ASC')
       .all() as unknown as RawHolidayRow[];
     return rows.map(mapHoliday);
   }
 
   public getByDate(date: string): HolidayRecord | null {
     const row = this.client.db
-      .prepare('SELECT * FROM holidays WHERE date = ?')
+      .prepare('SELECT * FROM public_holidays WHERE date = ?')
       .get(date) as unknown as RawHolidayRow | undefined;
     return row ? mapHoliday(row) : null;
   }
 
   public listUpcoming(fromDate: string, limit = 8): HolidayRecord[] {
     const rows = this.client.db
-      .prepare('SELECT * FROM holidays WHERE date >= ? ORDER BY date ASC LIMIT ?')
+      .prepare('SELECT * FROM public_holidays WHERE date >= ? ORDER BY date ASC LIMIT ?')
       .all(fromDate, limit) as unknown as RawHolidayRow[];
     return rows.map(mapHoliday);
   }
@@ -46,7 +51,7 @@ export class HolidayRepository {
   public findByName(keyword: string, fromDate: string): HolidayRecord[] {
     const rows = this.client.db
       .prepare(
-        `SELECT * FROM holidays
+        `SELECT * FROM public_holidays
          WHERE name_th LIKE ? AND date >= ?
          ORDER BY date ASC LIMIT 5`,
       )
@@ -63,7 +68,7 @@ export class HolidayRepository {
     const nowIso = new Date().toISOString();
     this.client.db
       .prepare(
-        `INSERT INTO holidays (date, name_th, is_official_holiday, notes_th, updated_at)
+        `INSERT INTO public_holidays (date, name_th, is_official_holiday, notes_th, updated_at)
          VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(date) DO UPDATE SET
            name_th = excluded.name_th,
@@ -83,7 +88,7 @@ export class HolidayRepository {
   }
 
   public delete(date: string): boolean {
-    const res = this.client.db.prepare('DELETE FROM holidays WHERE date = ?').run(date);
+    const res = this.client.db.prepare('DELETE FROM public_holidays WHERE date = ?').run(date);
     return Number(res.changes) > 0;
   }
 }

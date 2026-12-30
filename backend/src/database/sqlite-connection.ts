@@ -1,21 +1,28 @@
+/**
+ * @file backend/src/database/sqlite-connection.ts
+ * @description จัดการการเชื่อมต่อฐานข้อมูล SQLite โหมด WAL (Write-Ahead Logging)
+ *   ตั้งค่าความเร็วสูง (Cache 16MB + mmap 64MB) พร้อมฟังก์ชัน Transaction, ดูสถิติ และจัดระเบียบฐานข้อมูล
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { applySchema } from './tables-structure.js';
 
-const ALL_TABLES = [
-  'hospital_settings',
+export const ALL_TABLES = [
+  'admins',
+  'hospital_info',
   'clinics',
-  'clinic_schedules',
-  'holidays',
-  'schedule_overrides',
-  'announcements',
-  'faqs',
-  'processed_events',
-  'interaction_logs',
-  'unanswered_logs',
-  'chat_sessions',
-  'chat_messages',
+  'clinic_open_hours',
+  'public_holidays',
+  'clinic_special_hours',
+  'hospital_announcements',
+  'faq_questions_answers',
+  'patient_chat_rooms',
+  'patient_chat_messages',
+  'bot_answer_history',
+  'unanswered_questions',
+  'line_webhook_events',
 ] as const;
 
 export interface DatabaseStats {

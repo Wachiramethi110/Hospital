@@ -1,12 +1,14 @@
+/**
+ * @file scripts/database/clean-and-optimize-database.ts
+ * @description สคริปต์ตรวจสอบสุขภาพและจัดระเบียบฐานข้อมูล SQLite WAL (คำสั่ง: npm run db:optimize)
+ *   - ตรวจความสมบูรณ์ไฟล์และความสัมพันธ์ Foreign Key
+ *   - ทำ WAL Checkpoint, อัปเดตดัชนี (ANALYZE / PRAGMA optimize) และรองรับ --vacuum
+ *   - แสดงตารางสรุปจำนวนแถวของทุกตารางในระบบ
+ */
+
 import { loadEnv } from '../../backend/src/settings/env-config.js';
 import { createDatabase } from '../../backend/src/database/index.js';
 
-/**
- * Database Health, Integrity & Optimization CLI (`npm run db:optimize`)
- * - Checks SQLite physical & foreign-key integrity
- * - Runs WAL checkpoint, query-planner ANALYZE, PRAGMA optimize, and optional VACUUM
- * - Prints an organized table-by-table storage & row audit
- */
 const env = loadEnv();
 const shouldVacuum = process.argv.includes('--vacuum');
 
@@ -31,9 +33,9 @@ console.log(
   `💾 ขนาดหลังปรับจูน : ${(after.fileSizeBytes / 1024).toFixed(1)} KB (WAL: ${(after.walSizeBytes / 1024).toFixed(1)} KB)`,
 );
 
-console.log('\n📊 สรุปจำนวนข้อมูลทั้ง 11 ตาราง:');
+console.log('\n📊 สรุปจำนวนข้อมูลทั้ง 13 ตาราง:');
 for (const [table, count] of Object.entries(after.tableCounts)) {
-  console.log(`   • ${table.padEnd(22, ' ')} : ${String(count).padStart(6, ' ')} แถว`);
+  console.log(`   • ${table.padEnd(24, ' ')} : ${String(count).padStart(6, ' ')} แถว`);
 }
 
 db.client.close();

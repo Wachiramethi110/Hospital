@@ -1,3 +1,9 @@
+/**
+ * @file frontend/src/screens/FaqKnowledgePage.tsx
+ * @description หน้าจัดการคลังความรู้ FAQ 27 หมวดหมู่ และกล่องคำถามรอนำเข้า (Active Learning PDPA)
+ *   แอดมินสามารถค้นหา แก้ไข กดยืนยันข้อมูล หรือแปลงคำถามที่ตอบไม่ได้เป็น FAQ ใหม่ได้ใน 1 คลิก
+ */
+
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
@@ -380,10 +386,14 @@ export function KnowledgeView({
                         type="button"
                         onClick={async () => {
                           if (!window.confirm(`ลบ FAQ "${f.question_th}"?`)) return;
-                          await apiFetch(`/admin/api/faqs/${f.id}`, { method: 'DELETE' });
-                          await loadData();
-                          await onRefreshOverview();
-                          onToast('ลบ FAQ แล้ว');
+                          try {
+                            await apiFetch(`/admin/api/faqs/${f.id}`, { method: 'DELETE' });
+                            await loadData();
+                            await onRefreshOverview();
+                            onToast('ลบ FAQ แล้ว');
+                          } catch (err) {
+                            onToast(err instanceof Error ? err.message : 'ลบ FAQ ไม่สำเร็จ');
+                          }
                         }}
                         className="pressable inline-flex h-8.5 w-8.5 items-center justify-center rounded-xl text-zinc-400 hover:bg-rose-500/10 hover:text-rose-500"
                       >
@@ -464,12 +474,17 @@ export function KnowledgeView({
                           <button
                             type="button"
                             onClick={async () => {
-                              await apiFetch(`/admin/api/unanswered/${item.id}`, {
-                                method: 'DELETE',
-                              });
-                              await loadData();
-                              await onRefreshOverview();
-                              onToast('ปิดรายการแล้ว');
+                              try {
+                                await apiFetch(`/admin/api/unanswered/${item.id}`, {
+                                  method: 'DELETE',
+                                });
+                                await loadData();
+                                await onRefreshOverview();
+                                onToast('ปิดรายการแล้ว');
+                              } catch (err) {
+                                await loadData();
+                                onToast(err instanceof Error ? err.message : 'ปิดรายการไม่สำเร็จ');
+                              }
                             }}
                             className="pressable inline-flex h-9 items-center rounded-xl border border-zinc-200 px-3.5 text-sm text-zinc-500 hover:text-zinc-900 dark:border-white/10 dark:text-zinc-300"
                           >

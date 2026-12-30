@@ -1,3 +1,8 @@
+/**
+ * @file backend/src/database/queries/hospital-info-queries.ts
+ * @description ชุดคำสั่งฐานข้อมูลสำหรับอ่าน-บันทึกข้อมูลพื้นฐานโรงพยาบาล (ชื่อ, ที่อยู่, เบอร์โทร, แผนที่, ข้อความต้อนรับ)
+ */
+
 import type { SqliteClient } from '../sqlite-connection.js';
 import type { HospitalProfile } from '../database-types.js';
 
@@ -24,7 +29,7 @@ export class SettingsRepository {
 
   public getAll(): Record<string, string> {
     const rows = this.client.db
-      .prepare('SELECT key, value FROM hospital_settings')
+      .prepare('SELECT key, value FROM hospital_info')
       .all() as unknown as RawSettingRow[];
     const result: Record<string, string> = {};
     for (const r of rows) {
@@ -53,7 +58,7 @@ export class SettingsRepository {
     const nowIso = new Date().toISOString();
     this.client.transaction(() => {
       const stmt = this.client.db.prepare(
-        `INSERT INTO hospital_settings (key, value, updated_at)
+        `INSERT INTO hospital_info (key, value, updated_at)
          VALUES (?, ?, ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
       );

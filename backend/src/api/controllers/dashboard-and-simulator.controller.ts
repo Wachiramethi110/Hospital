@@ -4,10 +4,14 @@
  *   ซิงค์ LINE Webhook, ตั้งค่าข้อมูลพื้นฐานโรงพยาบาล และตัวจำลองแชท LINE Simulator
  */
 
+import fs from 'node:fs';
 import { messagingApi } from '@line/bot-sdk';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { readRuntimeStatus } from '../../settings/bot-24x7-status.js';
+import {
+  getRuntimeStatusFilePath,
+  readRuntimeStatus,
+} from '../../settings/bot-24x7-status.js';
 import { toBangkokDateTime } from '../../chatbot/thai-time/thai-clock.js';
 import { renderPlanToLineMessages } from '../../line-messaging/line-card-templates.js';
 import type { ApiContext } from '../api-shared-context.js';
@@ -84,6 +88,23 @@ export class DashboardController {
 
     await client.setWebhookEndpoint({ endpoint });
     const verify = await client.testWebhookEndpoint({ endpoint });
+
+    // อัปเดตสถานะใน runtime-status.json ทันทีเพื่อให้หน้า Dashboard แสดงป้ายเชื่อมต่อสำเร็จ
+    try {
+      const statusFile = getRuntimeStatusFilePath();
+      if (fs.existsSync(statusFile)) {
+        const current = JSON.parse(fs.readFileSync(statusFile, 'utf8'));
+        current.publicUrl = endpoint.replace(/\/webhook\/line$/, '');
+        current.webhookUrl = endpoint;
+        current.webhookVerified = Boolean(verify.success);
+        current.lastWebhookSyncAt = new Date().toISOString();
+        current.lastError = verify.success ? null : String(verify.reason || verify.detail || '');
+        fs.writeFileSync(statusFile, JSON.stringify(current, null, 2), 'utf8');
+      }
+    } catch {
+      // ไม่ให้กระทบผลลัพธ์หลัก
+    }
+
     return {
       ok: Boolean(verify.success),
       endpoint,

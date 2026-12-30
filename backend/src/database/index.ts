@@ -1,5 +1,13 @@
+/**
+ * @file backend/src/database/index.ts
+ * @description จุดรวมการเข้าถึงฐานข้อมูลทั้งหมด (Database Facade)
+ *   สร้างการเชื่อมต่อ SQLite WAL, เติมข้อมูลเริ่มต้นอัตโนมัติถ้ายังว่าง
+ *   และรวม Repository ทั้ง 6 ชุด (คลินิก, วันหยุด, FAQ/ประกาศ, สถิติ/PDPA, ตั้งค่า, แชทสด)
+ */
+
 import { SqliteClient } from './sqlite-connection.js';
 import { seedDatabaseIfEmpty } from './initial-hospital-data.js';
+import { AdminRepository } from './queries/admin-user-queries.js';
 import { AnalyticsRepository } from './queries/usage-stats-queries.js';
 import { ClinicRepository } from './queries/clinic-queries.js';
 import { HandoverRepository } from './queries/live-chat-queries.js';
@@ -10,6 +18,7 @@ import type { FullBackupPayload } from './database-types.js';
 
 export interface DatabaseContext {
   client: SqliteClient;
+  admins: AdminRepository;
   clinics: ClinicRepository;
   holidays: HolidayRepository;
   knowledge: KnowledgeRepository;
@@ -26,6 +35,7 @@ export function createDatabase(dbPath: string, autoSeed = true): DatabaseContext
     seedDatabaseIfEmpty(client);
   }
 
+  const admins = new AdminRepository(client);
   const clinics = new ClinicRepository(client);
   const holidays = new HolidayRepository(client);
   const knowledge = new KnowledgeRepository(client);
@@ -48,17 +58,17 @@ export function createDatabase(dbPath: string, autoSeed = true): DatabaseContext
     const nowIso = new Date().toISOString();
     client.transaction(() => {
       client.db.exec(`
-        DELETE FROM announcements;
-        DELETE FROM faqs;
-        DELETE FROM schedule_overrides;
-        DELETE FROM clinic_schedules;
+        DELETE FROM hospital_announcements;
+        DELETE FROM faq_questions_answers;
+        DELETE FROM clinic_special_hours;
+        DELETE FROM clinic_open_hours;
         DELETE FROM clinics;
-        DELETE FROM holidays;
-        DELETE FROM hospital_settings;
+        DELETE FROM public_holidays;
+        DELETE FROM hospital_info;
       `);
 
       const insertSetting = client.db.prepare(
-        'INSERT INTO hospital_settings (key, value, updated_at) VALUES (?, ?, ?)',
+        'INSERT INTO hospital_info (key, value, updated_at) VALUES (?, ?, ?)',
       );
       for (const [k, v] of Object.entries(payload.settings)) {
         insertSetting.run(k, String(v), nowIso);
@@ -72,7 +82,7 @@ export function createDatabase(dbPath: string, autoSeed = true): DatabaseContext
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       const insertSchedule = client.db.prepare(
-        `INSERT INTO clinic_schedules (
+        `INSERT INTO clinic_open_hours (
           clinic_id, day_of_week, session_label, open_time, close_time, last_reg_time, is_closed
         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       );
@@ -109,7 +119,7 @@ export function createDatabase(dbPath: string, autoSeed = true): DatabaseContext
       }
 
       const insertHoliday = client.db.prepare(
-        `INSERT INTO holidays (date, name_th, is_official_holiday, notes_th, updated_at)
+        `INSERT INTO public_holidays (date, name_th, is_official_holiday, notes_th, updated_at)
          VALUES (?, ?, ?, ?, ?)`,
       );
       for (const h of payload.holidays) {
@@ -123,7 +133,7 @@ export function createDatabase(dbPath: string, autoSeed = true): DatabaseContext
       }
 
       const insertOverride = client.db.prepare(
-        `INSERT INTO schedule_overrides (
+        `INSERT INTO clinic_special_hours (
           clinic_id, date, is_closed, open_time, close_time, last_reg_time, reason_th, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       );
@@ -141,7 +151,7 @@ export function createDatabase(dbPath: string, autoSeed = true): DatabaseContext
       }
 
       const insertAnn = client.db.prepare(
-        `INSERT INTO announcements (
+        `INSERT INTO hospital_announcements (
           title_th, body_th, severity, clinic_id, start_date, end_date, is_active, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       );
@@ -159,7 +169,7 @@ export function createDatabase(dbPath: string, autoSeed = true): DatabaseContext
       }
 
       const insertFaq = client.db.prepare(
-        `INSERT INTO faqs (
+        `INSERT INTO faq_questions_answers (
           category, question_th, keywords_json, answer_th, related_clinic_id, verified, is_active, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       );
@@ -180,6 +190,7 @@ export function createDatabase(dbPath: string, autoSeed = true): DatabaseContext
 
   return {
     client,
+    admins,
     clinics,
     holidays,
     knowledge,

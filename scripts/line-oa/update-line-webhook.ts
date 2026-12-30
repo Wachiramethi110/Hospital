@@ -1,3 +1,9 @@
+/**
+ * @file scripts/line-oa/update-line-webhook.ts
+ * @description สคริปต์ตั้งค่า URL ของ Webhook และสั่ง LINE ทดสอบการเชื่อมต่ออัตโนมัติ
+ *   (คำสั่ง: npm run line:webhook -- https://<โดเมน>/webhook/line)
+ */
+
 import { messagingApi } from '@line/bot-sdk';
 import { loadEnv } from '../../backend/src/settings/env-config.js';
 

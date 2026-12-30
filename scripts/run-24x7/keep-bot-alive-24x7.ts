@@ -1,4 +1,17 @@
+/**
+ * @file scripts/run-24x7/keep-bot-alive-24x7.ts
+ * @description ตัวควบคุมให้แชทบอทโรงพยาบาลกาฬสินธุ์รันอัตโนมัติ 24 ชั่วโมง (ฟรี 100% แบบซ่อมตัวเองได้หลายชั้น):
+ *   1. ดูแลฐานข้อมูล PostgreSQL 17 (พอร์ต 5432) และเซิร์ฟเวอร์บอท (พอร์ต 3000) ให้พร้อมทำงานตลอดเวลา
+ *   2. ระบบอุโมงค์ HTTPS สาธารณะฟรีแบบสลับค่ายอัตโนมัติ (Multi-Provider Auto-Failover):
+ *      - ค่ายที่ 1: Cloudflare Tunnel (cloudflared --protocol http2)
+ *      - ค่ายที่ 2: Serveo Persistent SSH HTTPS Tunnel (ใช้กุญแจถาวร data/tunnel_ed25519 ได้ลิงก์คงที่และ DNS ทันที)
+ *      - ค่ายที่ 3: localhost.run SSH HTTPS Tunnel (สำรองอัตโนมัติ)
+ *   3. ตรวจสอบทั้ง DNS และ HTTPS /health จริงจากอินเทอร์เน็ตภายนอกทุก 30 วินาที (ช่วยอุ่นท่อให้ตอบ LINE ไวขึ้น)
+ *   4. อัปเดตและกด Verify LINE OA Webhook ให้อัตโนมัติทันทีทุกครั้งที่ลิงก์เปลี่ยน
+ */
+
 import { spawn, execSync, type ChildProcess } from 'node:child_process';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import path from 'node:path';
 import { messagingApi } from '@line/bot-sdk';
@@ -9,18 +22,11 @@ import {
   type RuntimeStatusPayload,
 } from '../../backend/src/settings/bot-24x7-status.js';
 
-/**
- * 24/7 Zero-Cost Self-Healing Supervisor for Kalasin Hospital LINE OA Bot.
- * - Keeps Fastify Bot Server (`dist/server.js`) alive 24/7 with auto-restart.
- * - Keeps Cloudflare HTTPS Tunnel (`cloudflared`) alive 24/7.
- * - Automatically detects new `trycloudflare.com` (or Named Tunnel) URLs,
- *   waits for QUIC readiness, and auto-updates + verifies LINE OA Webhook!
- */
-
 const ROOT_DIR = process.cwd();
 const DATA_DIR = path.resolve(ROOT_DIR, 'data');
 const PID_FILE = path.join(DATA_DIR, 'supervisor.pid');
 const LOG_FILE = path.join(DATA_DIR, 'supervisor.log');
+const SSH_KEY_FILE = path.join(DATA_DIR, 'tunnel_ed25519');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -33,12 +39,15 @@ const CF_METRICS_ADDR = '127.0.0.1:20249';
 const NAMED_TUNNEL_TOKEN = (process.env.CLOUDFLARE_TUNNEL_TOKEN || '').trim();
 const CONFIGURED_PUBLIC_URL = (process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
 
+type FreeTunnelProvider = 'cloudflare' | 'serveo' | 'localhost-run';
+
 let shuttingDown = false;
 let botProc: ChildProcess | null = null;
 let pgProc: ChildProcess | null = null;
 let tunnelProc: ChildProcess | null = null;
-let tunnelHealthFailures = 0;
-let webhookSyncFailures = 0;
+let activeProvider: FreeTunnelProvider = 'cloudflare';
+let tunnelSessionId = 0;
+let publicHealthFailures = 0;
 let syncingWebhook = false;
 
 const state: RuntimeStatusPayload = {
@@ -57,6 +66,7 @@ const state: RuntimeStatusPayload = {
   lastError: null,
 };
 
+/** บันทึกข้อความลงทั้งหน้าจอและไฟล์ data/supervisor.log (หมุนไฟล์อัตโนมัติเมื่อเกิน 5 MB) */
 function log(msg: string): void {
   const line = `[${new Date().toISOString()}] ${msg}`;
   console.log(line);
@@ -66,10 +76,11 @@ function log(msg: string): void {
     }
     fs.appendFileSync(LOG_FILE, line + '\n', 'utf8');
   } catch {
-    // ignore file logging error
+    // ไม่ให้ปัญหาการเขียน Log หยุดการทำงานของบอท
   }
 }
 
+/** บันทึกสถานะล่าสุดลงไฟล์ data/runtime-status.json แบบ Atomic Write */
 function saveStatus(): void {
   state.autostartInstalled = isWindowsAutostartInstalled();
   const statusFile = getRuntimeStatusFilePath();
@@ -78,10 +89,11 @@ function saveStatus(): void {
     fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8');
     fs.renameSync(tmp, statusFile);
   } catch {
-    // ignore transient write collision
+    // ข้ามกรณีเขียนชนกันชั่วคราว
   }
 }
 
+/** ค้นหาโปรแกรม cloudflared ในเครื่อง */
 function resolveCloudflaredBin(): string | null {
   const candidates = [
     'cloudflared',
@@ -99,12 +111,61 @@ function resolveCloudflaredBin(): string | null {
         return bin;
       }
     } catch {
-      // try next
+      // ลองตัวถัดไป
     }
   }
   return null;
 }
 
+/** ค้นหาโปรแกรม OpenSSH (ssh.exe) ที่ติดมากับ Windows 10/11 */
+function resolveSshBin(): string | null {
+  const candidates = [
+    'C:\\Windows\\System32\\OpenSSH\\ssh.exe',
+    'ssh',
+  ];
+  for (const bin of candidates) {
+    try {
+      if (bin.includes('\\')) {
+        if (fs.existsSync(bin)) return bin;
+      } else {
+        execSync(`${process.platform === 'win32' ? 'where' : 'which'} ${bin}`, {
+          stdio: 'ignore',
+        });
+        return bin;
+      }
+    } catch {
+      // ลองตัวถัดไป
+    }
+  }
+  return null;
+}
+
+/** สร้างกุญแจ SSH ถาวรเก็บไว้ใน data/tunnel_ed25519 เพื่อให้ได้โดเมน HTTPS เดิมซ้ำทุกครั้งที่รีสตาร์ต */
+function ensurePersistentTunnelSshKey(): string | null {
+  if (fs.existsSync(SSH_KEY_FILE)) return SSH_KEY_FILE;
+  const keygenCandidates = [
+    'C:\\Windows\\System32\\OpenSSH\\ssh-keygen.exe',
+    'ssh-keygen',
+  ];
+  for (const bin of keygenCandidates) {
+    try {
+      if (bin.includes('\\') && !fs.existsSync(bin)) continue;
+      execSync(`"${bin}" -t ed25519 -N "" -f "${SSH_KEY_FILE}" -q`, {
+        cwd: ROOT_DIR,
+        stdio: 'ignore',
+      });
+      if (fs.existsSync(SSH_KEY_FILE)) {
+        log(`Generated persistent tunnel SSH key at ${SSH_KEY_FILE}`);
+        return SSH_KEY_FILE;
+      }
+    } catch {
+      // ลองตัวถัดไป
+    }
+  }
+  return null;
+}
+
+/** เคลียร์โปรเซสค้างเก่าก่อนเริ่มรอบใหม่ เพื่อไม่ให้พอร์ต 3000 หรือ 20249 ชนกัน */
 function cleanupPreviousSupervisorAndPort(): void {
   if (fs.existsSync(PID_FILE)) {
     try {
@@ -114,11 +175,11 @@ function cleanupPreviousSupervisorAndPort(): void {
           process.kill(oldPid, 'SIGTERM');
           log(`Stopped previous supervisor PID ${oldPid}`);
         } catch {
-          // already stopped
+          // ปิดไปแล้ว
         }
       }
     } catch {
-      // ignore
+      // ข้าม
     }
   }
 
@@ -136,19 +197,30 @@ function cleanupPreviousSupervisorAndPort(): void {
               process.kill(pid, 'SIGTERM');
               log(`Freed port ${targetPort} from previous process PID ${pid}`);
             } catch {
-              // ignore
+              // ข้าม
             }
           }
         }
       } catch {
-        // no process listening on port
+        // ไม่มีโปรเซสใช้พอร์ตนี้
       }
+    }
+
+    // เคลียร์โปรเซส ssh tunnel เก่าที่อาจค้างจากรอบก่อน (เฉพาะที่ผูกพอร์ตบอทนี้เท่านั้น)
+    try {
+      execSync(
+        `powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'ssh.exe' -and $_.CommandLine -like '*80:127.0.0.1:${PORT}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"`,
+        { stdio: 'ignore' },
+      );
+    } catch {
+      // ข้าม
     }
   }
 
   fs.writeFileSync(PID_FILE, String(process.pid), 'utf8');
 }
 
+/** ตรวจสอบว่าโปรเจกต์คอมไพล์เป็น backend/dist/start-server.js เรียบร้อยแล้ว */
 function ensureBuilt(): void {
   const serverEntry = path.resolve(ROOT_DIR, 'backend', 'dist', 'start-server.js');
   if (!fs.existsSync(serverEntry)) {
@@ -157,19 +229,49 @@ function ensureBuilt(): void {
   }
 }
 
-async function checkUrlOk(url: string, timeoutMs = 6000): Promise<boolean> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+/** ยิงตรวจสอบ URL ว่าตอบกลับ HTTP 200 OK ภายในเวลาที่กำหนดหรือไม่ */
+async function checkUrlOk(url: string, timeoutMs = 5000): Promise<boolean> {
   try {
-    const res = await fetch(url, { signal: controller.signal });
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { 'Cache-Control': 'no-cache' },
+    });
     return res.ok;
   } catch {
     return false;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
+/** ตรวจสอบว่าโดเมน HTTPS สาธารณะมี DNS พร้อมใช้งานและเปิดเข้า /health ได้จริงจากภายนอก */
+async function waitUntilPublicUrlReachable(
+  publicBaseUrl: string,
+  maxWaitMs: number,
+  expectedSessionId: number,
+): Promise<boolean> {
+  const cleanBase = publicBaseUrl.replace(/\/+$/, '');
+  let hostname = '';
+  try {
+    hostname = new URL(cleanBase).hostname;
+  } catch {
+    return false;
+  }
+
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() < deadline && !shuttingDown && expectedSessionId === tunnelSessionId) {
+    try {
+      await dns.lookup(hostname);
+      if (await checkUrlOk(`${cleanBase}/health`, 4000)) {
+        return true;
+      }
+    } catch {
+      // รอ DNS กระจายตัวในรอบถัดไป
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  return false;
+}
+
+/** ตรวจสอบว่ามีพอร์ต TCP เปิดรับการเชื่อมต่ออยู่หรือไม่ */
 function isTcpPortListening(port: number): boolean {
   if (process.platform !== 'win32') return false;
   try {
@@ -180,6 +282,7 @@ function isTcpPortListening(port: number): boolean {
   }
 }
 
+/** เปิดเซิร์ฟเวอร์ฐานข้อมูล PostgreSQL 17 อัตโนมัติ (สำหรับ DBeaver / pgAdmin และการซิงค์ตาราง admins) */
 function startPostgresIfAvailable(): void {
   if (shuttingDown) return;
   const postgresExe = path.join(PG_BIN_DIR, 'postgres.exe');
@@ -190,13 +293,12 @@ function startPostgresIfAvailable(): void {
     return;
   }
 
-  // Remove stale postmaster.pid if previous hard reboot left one behind
   const pidLock = path.join(PG_DATA_DIR, 'postmaster.pid');
   if (fs.existsSync(pidLock) && !isTcpPortListening(PG_PORT)) {
     try {
       fs.unlinkSync(pidLock);
     } catch {
-      // ignore
+      // ข้าม
     }
   }
 
@@ -216,6 +318,7 @@ function startPostgresIfAvailable(): void {
   });
 }
 
+/** เปิดเซิร์ฟเวอร์หลักของแชทบอทและหน้าแดชบอร์ด Next.js บนพอร์ต 3000 */
 function startBotServer(isRestart = false): void {
   if (shuttingDown) return;
   if (isRestart) {
@@ -246,14 +349,18 @@ function startBotServer(isRestart = false): void {
 
   child.on('exit', (code, signal) => {
     if (shuttingDown) return;
-    log(`Bot Server exited (code=${code}, signal=${signal}). Restarting in 2s...`);
+    log(`Bot Server exited (code=${code}, signal=${signal}). Restarting in 1.5s...`);
     botProc = null;
-    setTimeout(() => startBotServer(true), 2000);
+    setTimeout(() => startBotServer(true), 1500);
   });
 }
 
-async function syncLineWebhookWithRetry(publicBaseUrl: string): Promise<void> {
-  if (syncingWebhook || shuttingDown) return;
+/** อัปเดต Webhook URL ไปยัง LINE Messaging API และสั่ง LINE ทดสอบยิงจริงจนได้ 200 OK */
+async function syncLineWebhookWithRetry(
+  publicBaseUrl: string,
+  expectedSessionId: number,
+): Promise<boolean> {
+  if (syncingWebhook || shuttingDown) return false;
   syncingWebhook = true;
 
   const cleanBase = publicBaseUrl.replace(/\/+$/, '');
@@ -264,26 +371,28 @@ async function syncLineWebhookWithRetry(publicBaseUrl: string): Promise<void> {
   saveStatus();
 
   try {
-    for (let attempt = 1; attempt <= 6; attempt++) {
-      if (shuttingDown) return;
-      const edgeReady = await checkUrlOk(`http://${CF_METRICS_ADDR}/ready`, 2500);
-      if (edgeReady) break;
-      await new Promise((r) => setTimeout(r, 2000));
+    // ตรวจสอบให้แน่ใจว่า URL สาธารณะมี DNS และเข้าถึง /health ได้จริงก่อนส่งให้ LINE
+    const waitMs = cleanBase.includes('trycloudflare.com') ? 13_500 : 9_000;
+    const reachable = await waitUntilPublicUrlReachable(cleanBase, waitMs, expectedSessionId);
+    if (!reachable) {
+      state.lastError = `อุโมงค์ ${cleanBase} ยังไม่พร้อมใช้งาน (DNS/HTTPS ไม่ตอบสนอง) กำลังสลับช่องทางสำรองอัตโนมัติ`;
+      saveStatus();
+      log(`WARN: ${state.lastError}`);
+      return false;
     }
-    await new Promise((r) => setTimeout(r, 2000));
 
     const freshEnv = loadEnv();
     const token = freshEnv.LINE_CHANNEL_ACCESS_TOKEN.trim();
     if (!token) {
       log('LINE_CHANNEL_ACCESS_TOKEN is empty; skipping automatic LINE webhook sync.');
-      return;
+      return true;
     }
 
     const client = new messagingApi.MessagingApiClient({ channelAccessToken: token });
     log(`Auto-updating LINE Webhook URL -> ${webhookEndpoint}`);
 
-    for (let i = 1; i <= 6; i++) {
-      if (shuttingDown) return;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      if (shuttingDown || expectedSessionId !== tunnelSessionId) return false;
       try {
         await client.setWebhookEndpoint({ endpoint: webhookEndpoint });
         const verifyRes = await client.testWebhookEndpoint({ endpoint: webhookEndpoint });
@@ -291,148 +400,253 @@ async function syncLineWebhookWithRetry(publicBaseUrl: string): Promise<void> {
           state.webhookVerified = true;
           state.lastWebhookSyncAt = new Date().toISOString();
           state.lastError = null;
-          tunnelHealthFailures = 0;
-          webhookSyncFailures = 0;
+          publicHealthFailures = 0;
           saveStatus();
-          log(`✅ LINE Webhook auto-synced & verified (200 OK): ${webhookEndpoint}`);
-          return;
+          log(`✅ LINE Webhook auto-synced & verified (200 OK via ${activeProvider}): ${webhookEndpoint}`);
+          return true;
         }
-        state.lastError = `LINE verify returned ${verifyRes.reason || verifyRes.statusCode}`;
+        state.lastError = `LINE verify failed (${verifyRes.reason || verifyRes.statusCode})`;
       } catch (err) {
         state.lastError = err instanceof Error ? err.message : String(err);
       }
-      await new Promise((r) => setTimeout(r, 4000));
+      await new Promise((r) => setTimeout(r, 2500));
     }
 
-    webhookSyncFailures += 1;
     saveStatus();
-    log(`WARN: Webhook saved, waiting for DNS propagation (${webhookSyncFailures}/6): ${state.lastError}`);
-    if (webhookSyncFailures >= 6 && !NAMED_TUNNEL_TOKEN && tunnelProc) {
-      webhookSyncFailures = 0;
-      state.publicUrl = null;
-      log('Quick Tunnel DNS failed to propagate after 6 cycles — rotating Cloudflare Quick Tunnel...');
-      try {
-        tunnelProc.kill('SIGTERM');
-      } catch {
-        // ignore
-      }
-    }
-  } catch (err) {
-    state.lastError = err instanceof Error ? err.message : String(err);
-    saveStatus();
-    log(`ERROR syncing LINE webhook: ${state.lastError}`);
+    log(`WARN: LINE Webhook verification did not pass on ${activeProvider}: ${state.lastError}`);
+    return false;
   } finally {
     syncingWebhook = false;
   }
 }
 
-async function fetchQuickTunnelUrl(): Promise<string | null> {
-  try {
-    const res = await fetch(`http://${CF_METRICS_ADDR}/quicktunnel`);
-    if (!res.ok) return null;
-    const data = (await res.json()) as { hostname?: string };
-    if (data?.hostname && data.hostname.includes('trycloudflare.com')) {
-      return `https://${data.hostname.replace(/^https?:\/\//, '')}`;
-    }
-  } catch {
-    // metrics server not ready yet
-  }
-  return null;
+/** เลือกค่ายอุโมงค์ฟรีถัดไปในกรณีที่ค่ายปัจจุบันมีปัญหา DNS หรือเชื่อมต่อช้า */
+function pickNextProvider(current: FreeTunnelProvider): FreeTunnelProvider {
+  const cfAvailable = Boolean(resolveCloudflaredBin());
+  const sshAvailable = Boolean(resolveSshBin());
+
+  if (current === 'cloudflare' && sshAvailable) return 'serveo';
+  if (current === 'serveo' && sshAvailable) return 'localhost-run';
+  if (cfAvailable) return 'cloudflare';
+  return sshAvailable ? 'serveo' : 'cloudflare';
 }
 
-function startCloudflareTunnel(isRestart = false): void {
-  if (shuttingDown) return;
-  const bin = resolveCloudflaredBin();
-  if (!bin) {
-    state.tunnelMode = 'manual';
-    state.lastError = 'ไม่พบโปรแกรม cloudflared ในเครื่อง (รันเฉพาะ Localhost:3000)';
-    saveStatus();
-    log(`WARN: ${state.lastError}`);
-    return;
+/** หยุดโปรเซสอุโมงค์ตัวปัจจุบันอย่างปลอดภัยก่อนสลับค่าย */
+function stopActiveTunnelProcess(): void {
+  if (!tunnelProc) return;
+  const proc = tunnelProc;
+  tunnelProc = null;
+  try {
+    proc.kill('SIGTERM');
+  } catch {
+    // ปิดไปแล้ว
   }
+}
+
+/** เปิดอุโมงค์ HTTPS สาธารณะฟรีพร้อมระบบตรวจสอบและสลับค่ายอัตโนมัติ (Self-Healing Multi-Tunnel) */
+function startPublicTunnel(provider: FreeTunnelProvider, isRestart = false): void {
+  if (shuttingDown) return;
+  stopActiveTunnelProcess();
+
+  tunnelSessionId += 1;
+  const currentSession = tunnelSessionId;
+  activeProvider = provider;
 
   if (isRestart) {
     state.tunnelRestarts += 1;
     saveStatus();
   }
 
-  const args = NAMED_TUNNEL_TOKEN
-    ? ['tunnel', '--metrics', CF_METRICS_ADDR, '--no-autoupdate', 'run', '--token', NAMED_TUNNEL_TOKEN]
-    : ['tunnel', '--metrics', CF_METRICS_ADDR, '--url', `http://localhost:${PORT}`, '--no-autoupdate'];
+  // กรณีตั้งค่า Named Cloudflare Tunnel Token ถาวรไว้ใน .env
+  if (NAMED_TUNNEL_TOKEN) {
+    const cfBin = resolveCloudflaredBin();
+    if (!cfBin) {
+      state.tunnelMode = 'manual';
+      state.lastError = 'ไม่พบโปรแกรม cloudflared สำหรับ Named Tunnel';
+      saveStatus();
+      return;
+    }
+    state.tunnelMode = 'named';
+    log('Starting Cloudflare Named Tunnel...');
+    const child = spawn(
+      cfBin,
+      ['tunnel', '--metrics', CF_METRICS_ADDR, '--protocol', 'http2', '--no-autoupdate', 'run', '--token', NAMED_TUNNEL_TOKEN],
+      { cwd: ROOT_DIR, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
+    );
+    tunnelProc = child;
 
-  log(`Starting Cloudflare Tunnel (${NAMED_TUNNEL_TOKEN ? 'Named Tunnel' : 'Free Quick Tunnel'})...`);
-  const child = spawn(bin, args, {
-    cwd: ROOT_DIR,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
-  tunnelProc = child;
+    if (CONFIGURED_PUBLIC_URL) {
+      setTimeout(() => {
+        if (currentSession === tunnelSessionId) {
+          void syncLineWebhookWithRetry(CONFIGURED_PUBLIC_URL, currentSession);
+        }
+      }, 4000);
+    }
 
-  const handleOutput = (chunk: Buffer) => {
-    const text = chunk.toString('utf8');
-    const match = /https:\/\/[a-z0-9.-]+\.trycloudflare\.com/i.exec(text);
-    if (match && match[0] && match[0] !== state.publicUrl) {
-      const detectedUrl = match[0];
-      log(`Detected new Cloudflare Quick Tunnel URL: ${detectedUrl}`);
-      void syncLineWebhookWithRetry(detectedUrl);
+    child.on('exit', (code, signal) => {
+      if (shuttingDown || currentSession !== tunnelSessionId) return;
+      log(`Named Tunnel exited (code=${code}, signal=${signal}). Restarting in 3s...`);
+      setTimeout(() => startPublicTunnel('cloudflare', true), 3000);
+    });
+    return;
+  }
+
+  state.tunnelMode = 'quick';
+  let urlDetected = false;
+
+  const onDetectedPublicUrl = async (detectedUrl: string) => {
+    if (urlDetected || shuttingDown || currentSession !== tunnelSessionId) return;
+    urlDetected = true;
+    log(`Detected HTTPS Tunnel URL [${provider}]: ${detectedUrl}`);
+    const ok = await syncLineWebhookWithRetry(detectedUrl, currentSession);
+    if (!ok && !shuttingDown && currentSession === tunnelSessionId) {
+      const next = pickNextProvider(provider);
+      log(`Failover: Switching tunnel provider from [${provider}] -> [${next}] immediately...`);
+      startPublicTunnel(next, true);
     }
   };
 
-  child.stdout?.on('data', handleOutput);
-  child.stderr?.on('data', handleOutput);
+  if (provider === 'cloudflare') {
+    const cfBin = resolveCloudflaredBin();
+    if (!cfBin) {
+      const sshBin = resolveSshBin();
+      if (sshBin) {
+        startPublicTunnel('serveo', isRestart);
+        return;
+      }
+      state.tunnelMode = 'manual';
+      state.lastError = 'ไม่พบโปรแกรมสร้าง HTTPS Tunnel ในเครื่อง';
+      saveStatus();
+      return;
+    }
 
-  if (NAMED_TUNNEL_TOKEN && CONFIGURED_PUBLIC_URL) {
-    setTimeout(() => {
-      void syncLineWebhookWithRetry(CONFIGURED_PUBLIC_URL);
-    }, 5000);
+    log('Starting HTTPS Tunnel [Provider 1: Cloudflare Quick Tunnel (HTTP/2)]...');
+    const child = spawn(
+      cfBin,
+      ['tunnel', '--metrics', CF_METRICS_ADDR, '--protocol', 'http2', '--url', `http://127.0.0.1:${PORT}`, '--no-autoupdate'],
+      { cwd: ROOT_DIR, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
+    );
+    tunnelProc = child;
+
+    const handleCfOut = (chunk: Buffer) => {
+      const text = chunk.toString('utf8');
+      const match = /https:\/\/[a-z0-9.-]+\.trycloudflare\.com/i.exec(text);
+      if (match?.[0]) {
+        void onDetectedPublicUrl(match[0]);
+      }
+    };
+    child.stdout?.on('data', handleCfOut);
+    child.stderr?.on('data', handleCfOut);
+
+    child.on('exit', (code, signal) => {
+      if (shuttingDown || currentSession !== tunnelSessionId) return;
+      const next = state.webhookVerified ? 'cloudflare' : pickNextProvider('cloudflare');
+      log(`Cloudflare Tunnel exited (code=${code}, signal=${signal}). Reconnecting via [${next}] in 2s...`);
+      setTimeout(() => startPublicTunnel(next, true), 2000);
+    });
+  } else {
+    const sshBin = resolveSshBin();
+    if (!sshBin) {
+      startPublicTunnel('cloudflare', isRestart);
+      return;
+    }
+    const keyPath = ensurePersistentTunnelSshKey();
+    const isServeo = provider === 'serveo';
+    const remoteHost = isServeo ? 'serveo.net' : 'nokey@localhost.run';
+    const urlRegex = isServeo
+      ? /https:\/\/[a-z0-9.-]+\.(?:serveo\.net|serveousercontent\.com)/i
+      : /https:\/\/[a-z0-9.-]+\.lhr\.life/i;
+
+    const sshArgs: string[] = [
+      '-o', 'StrictHostKeyChecking=no',
+      '-o', 'UserKnownHostsFile=NUL',
+      '-o', 'ServerAliveInterval=20',
+      '-o', 'ServerAliveCountMax=3',
+      '-o', 'ExitOnForwardFailure=yes',
+      '-o', 'ConnectTimeout=10',
+      ...(keyPath ? ['-i', keyPath] : []),
+      '-T',
+      '-R', `80:127.0.0.1:${PORT}`,
+      remoteHost,
+    ];
+
+    log(`Starting HTTPS Tunnel [Provider: ${provider} Persistent SSH HTTPS]...`);
+    const child = spawn(sshBin, sshArgs, {
+      cwd: ROOT_DIR,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    tunnelProc = child;
+
+    const handleSshOut = (chunk: Buffer) => {
+      const text = chunk.toString('utf8');
+      const match = urlRegex.exec(text);
+      if (match?.[0]) {
+        void onDetectedPublicUrl(match[0]);
+      }
+    };
+    child.stdout?.on('data', handleSshOut);
+    child.stderr?.on('data', handleSshOut);
+
+    child.on('exit', (code, signal) => {
+      if (shuttingDown || currentSession !== tunnelSessionId) return;
+      const next = state.webhookVerified ? provider : pickNextProvider(provider);
+      log(`SSH Tunnel [${provider}] exited (code=${code}, signal=${signal}). Reconnecting via [${next}] in 2s...`);
+      setTimeout(() => startPublicTunnel(next, true), 2000);
+    });
   }
 
-  child.on('exit', (code, signal) => {
-    if (shuttingDown) return;
-    log(`Cloudflare Tunnel exited (code=${code}, signal=${signal}). Restarting in 4s...`);
-    tunnelProc = null;
-    setTimeout(() => startCloudflareTunnel(true), 4000);
-  });
+  // หากภายใน 15 วินาทียังไม่ได้รับ URL จากค่ายนี้ ให้สลับค่ายถัดไปทันที
+  setTimeout(() => {
+    if (!shuttingDown && currentSession === tunnelSessionId && !urlDetected) {
+      const next = pickNextProvider(provider);
+      log(`Timeout waiting for URL from [${provider}] — switching to [${next}]...`);
+      startPublicTunnel(next, true);
+    }
+  }, 15_000).unref();
 }
 
+/** ตรวจสอบสุขภาพระบบครบวงจรทุก 30 วินาที พร้อมอุ่นท่อ HTTPS และ API ของ LINE ให้ตอบกลับไวที่สุด */
 async function runHealthWatchdog(): Promise<void> {
   if (shuttingDown) return;
   state.lastHealthCheckAt = new Date().toISOString();
 
-  const localOk = await checkUrlOk(`http://127.0.0.1:${PORT}/health`, 5000);
+  // 1. ตรวจสอบฐานข้อมูล PostgreSQL 17
+  startPostgresIfAvailable();
+
+  // 2. ตรวจสอบเซิร์ฟเวอร์บอทในเครื่อง (127.0.0.1:3000)
+  const localOk = await checkUrlOk(`http://127.0.0.1:${PORT}/health`, 4000);
   if (!localOk && botProc) {
     log('Watchdog: Local Bot Server /health failed! Restarting Bot Server...');
     try {
       botProc.kill('SIGTERM');
     } catch {
-      // ignore
+      // ข้าม
     }
   }
 
-  if (tunnelProc) {
-    const edgeOk = await checkUrlOk(`http://${CF_METRICS_ADDR}/ready`, 4000);
-    if (!edgeOk) {
-      tunnelHealthFailures += 1;
-      log(`Watchdog: cloudflared edge /ready check failed (${tunnelHealthFailures}/2)`);
-      if (tunnelHealthFailures >= 2) {
-        tunnelHealthFailures = 0;
-        log('Watchdog: cloudflared edge disconnected twice — restarting tunnel & auto-syncing LINE webhook...');
-        try {
-          tunnelProc.kill('SIGTERM');
-        } catch {
-          // ignore
-        }
+  // 3. อุ่นการเชื่อมต่อ TLS ไปยัง api.line.me เบาๆ เพื่อลดเวลาเชื่อมต่อเมื่อผู้ป่วยทักแชท
+  void fetch('https://api.line.me/v2/bot/info', {
+    method: 'HEAD',
+    signal: AbortSignal.timeout(3500),
+  }).catch(() => {});
+
+  // 4. ตรวจสอบ HTTPS สาธารณะจากภายนอกจริง (End-to-End Public HTTPS Health Check)
+  if (!syncingWebhook && state.publicUrl) {
+    const publicOk = await checkUrlOk(`${state.publicUrl}/health`, 5000);
+    if (!publicOk) {
+      publicHealthFailures += 1;
+      log(`Watchdog: Public HTTPS /health failed on [${activeProvider}] (${publicHealthFailures}/2): ${state.publicUrl}`);
+      if (publicHealthFailures >= 2) {
+        publicHealthFailures = 0;
+        const next = NAMED_TUNNEL_TOKEN ? 'cloudflare' : pickNextProvider(activeProvider);
+        log(`Watchdog: Public HTTPS unreachable twice — auto-healing via [${next}]...`);
+        startPublicTunnel(next, true);
       }
     } else {
-      tunnelHealthFailures = 0;
-      if (!state.publicUrl && !NAMED_TUNNEL_TOKEN) {
-        const discovered = await fetchQuickTunnelUrl();
-        if (discovered) {
-          log(`Discovered Quick Tunnel URL via metrics API: ${discovered}`);
-          void syncLineWebhookWithRetry(discovered);
-        }
-      } else if (state.publicUrl && !state.webhookVerified && !syncingWebhook) {
-        void syncLineWebhookWithRetry(state.publicUrl);
+      publicHealthFailures = 0;
+      if (!state.webhookVerified) {
+        void syncLineWebhookWithRetry(state.publicUrl, tunnelSessionId);
       }
     }
   }
@@ -440,6 +654,7 @@ async function runHealthWatchdog(): Promise<void> {
   saveStatus();
 }
 
+/** ปิดการทำงานทุกโปรเซสอย่างสะอาดเมื่อสั่งหยุดระบบ */
 function gracefulShutdown(signal: string): void {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -452,28 +667,23 @@ function gracefulShutdown(signal: string): void {
   try {
     if (fs.existsSync(PID_FILE)) fs.unlinkSync(PID_FILE);
   } catch {
-    // ignore
+    // ข้าม
   }
 
-  if (tunnelProc) {
-    try {
-      tunnelProc.kill('SIGTERM');
-    } catch {
-      // ignore
-    }
-  }
+  stopActiveTunnelProcess();
+
   if (botProc) {
     try {
       botProc.kill('SIGTERM');
     } catch {
-      // ignore
+      // ข้าม
     }
   }
   if (pgProc) {
     try {
       pgProc.kill('SIGINT');
     } catch {
-      // ignore
+      // ข้าม
     }
   }
 
@@ -483,6 +693,7 @@ function gracefulShutdown(signal: string): void {
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 
+/** เช็คว่า PID ของ Supervisor เดิมยังทำงานอยู่หรือไม่ */
 function isPidAlive(pid: number): boolean {
   if (!pid || pid <= 0) return false;
   try {
@@ -494,7 +705,8 @@ function isPidAlive(pid: number): boolean {
 }
 
 async function main(): Promise<void> {
-  // Idempotent Watchdog Mode (--ensure): if supervisor & /health are already healthy, exit silently
+  // โหมด Idempotent Watchdog (--ensure) สำหรับ Windows Task Scheduler ทุก 5 นาที:
+  // หาก Supervisor เดิมยังทำงานดี และทั้ง Local + LINE Webhook ผ่านแล้ว จะออกเงียบๆ ทันทีโดยไม่รบกวนบอท
   if (process.argv.includes('--ensure')) {
     let existingAlive = false;
     if (fs.existsSync(PID_FILE)) {
@@ -506,7 +718,7 @@ async function main(): Promise<void> {
     }
   }
 
-  log('=== Kalasin Hospital LINE Bot 24/7 Free Self-Healing Supervisor Starting ===');
+  log('=== Kalasin Hospital LINE Bot 24/7 Free Multi-Tunnel Self-Healing Supervisor Starting ===');
   cleanupPreviousSupervisorAndPort();
   ensureBuilt();
   saveStatus();
@@ -514,16 +726,16 @@ async function main(): Promise<void> {
   startPostgresIfAvailable();
   startBotServer(false);
 
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 14; i++) {
     if (await checkUrlOk(`http://127.0.0.1:${PORT}/health`, 1500)) break;
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => setTimeout(r, 400));
   }
 
-  startCloudflareTunnel(false);
+  startPublicTunnel('cloudflare', false);
 
   const timer = setInterval(() => {
     void runHealthWatchdog();
-  }, 45_000);
+  }, 30_000);
   timer.unref();
 }
 

@@ -1,3 +1,12 @@
+/**
+ * @file backend/src/chatbot/ai-assistant/gemini-ai-helper.ts
+ * @description ตัวเชื่อมต่อ Google Gemini AI (Knowledge Grounding + รองรับภาษาอีสาน + Active Learning)
+ *   - บังคับให้ AI ตอบเฉพาะข้อมูลจริงของโรงพยาบาลที่ส่งไปเท่านั้น (temperature = 0.1)
+ *   - ห้ามวินิจฉัยโรคหรือเดาเบอร์โทร/เวลาทำการเอง แต่ช่วยแนะนำคลินิกและสิ่งที่ต้องเตรียมไปพบแพทย์
+ *   - หากไม่มีข้อมูลในบริบท จะติดแท็ก [UNKNOWN] นำหน้าเพื่อนำไปบันทึกเข้าตาราง unanswered_logs
+ *   - มีระบบสลับโมเดลสำรองอัตโนมัติ (Fallback Chain) และ Circuit Breaker ป้องกันระบบล่ม
+ */
+
 import { GoogleGenAI, Type } from '@google/genai';
 import { z } from 'zod';
 import { CircuitBreaker, type CircuitBreakerSnapshot } from './ai-error-shield.js';

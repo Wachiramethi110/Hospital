@@ -1,3 +1,8 @@
+/**
+ * @file backend/src/database/queries/faq-and-notice-queries.ts
+ * @description ชุดคำสั่งฐานข้อมูลสำหรับจัดการคลังคำถามที่พบบ่อย (FAQ 27 หมวด) และประกาศแจ้งเตือนผู้ป่วย
+ */
+
 import type { SqliteClient } from '../sqlite-connection.js';
 import type {
   AnnouncementRecord,
@@ -71,8 +76,8 @@ export class KnowledgeRepository {
   // --- Announcements ---
   public listAnnouncements(includeInactive = false): AnnouncementRecord[] {
     const sql = includeInactive
-      ? 'SELECT * FROM announcements ORDER BY start_date DESC, id DESC'
-      : 'SELECT * FROM announcements WHERE is_active = 1 ORDER BY start_date DESC, id DESC';
+      ? 'SELECT * FROM hospital_announcements ORDER BY start_date DESC, id DESC'
+      : 'SELECT * FROM hospital_announcements WHERE is_active = 1 ORDER BY start_date DESC, id DESC';
     return (this.client.db.prepare(sql).all() as unknown as RawAnnouncementRow[]).map(
       mapAnnouncement,
     );
@@ -84,7 +89,7 @@ export class KnowledgeRepository {
   ): AnnouncementRecord[] {
     const rows = this.client.db
       .prepare(
-        `SELECT * FROM announcements
+        `SELECT * FROM hospital_announcements
          WHERE is_active = 1 AND start_date <= ? AND end_date >= ?
          ORDER BY
            CASE severity WHEN 'urgent' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END ASC,
@@ -109,7 +114,7 @@ export class KnowledgeRepository {
     const nowIso = new Date().toISOString();
     const res = this.client.db
       .prepare(
-        `INSERT INTO announcements (
+        `INSERT INTO hospital_announcements (
           title_th, body_th, severity, clinic_id, start_date, end_date, is_active, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
@@ -125,7 +130,7 @@ export class KnowledgeRepository {
       );
 
     const row = this.client.db
-      .prepare('SELECT * FROM announcements WHERE id = ?')
+      .prepare('SELECT * FROM hospital_announcements WHERE id = ?')
       .get(Number(res.lastInsertRowid)) as unknown as RawAnnouncementRow;
     return mapAnnouncement(row);
   }
@@ -145,7 +150,7 @@ export class KnowledgeRepository {
     const nowIso = new Date().toISOString();
     const res = this.client.db
       .prepare(
-        `UPDATE announcements SET
+        `UPDATE hospital_announcements SET
           title_th = ?, body_th = ?, severity = ?, clinic_id = ?,
           start_date = ?, end_date = ?, is_active = ?, updated_at = ?
          WHERE id = ?`,
@@ -163,27 +168,27 @@ export class KnowledgeRepository {
       );
     if (Number(res.changes) === 0) return null;
     const row = this.client.db
-      .prepare('SELECT * FROM announcements WHERE id = ?')
+      .prepare('SELECT * FROM hospital_announcements WHERE id = ?')
       .get(id) as unknown as RawAnnouncementRow;
     return mapAnnouncement(row);
   }
 
   public deleteAnnouncement(id: number): boolean {
-    const res = this.client.db.prepare('DELETE FROM announcements WHERE id = ?').run(id);
+    const res = this.client.db.prepare('DELETE FROM hospital_announcements WHERE id = ?').run(id);
     return Number(res.changes) > 0;
   }
 
   // --- FAQs ---
   public listFaqs(includeInactive = false): FaqRecord[] {
     const sql = includeInactive
-      ? 'SELECT * FROM faqs ORDER BY id ASC'
-      : 'SELECT * FROM faqs WHERE is_active = 1 ORDER BY id ASC';
+      ? 'SELECT * FROM faq_questions_answers ORDER BY id ASC'
+      : 'SELECT * FROM faq_questions_answers WHERE is_active = 1 ORDER BY id ASC';
     return (this.client.db.prepare(sql).all() as unknown as RawFaqRow[]).map(mapFaq);
   }
 
   public getFaqById(id: number): FaqRecord | null {
     const row = this.client.db
-      .prepare('SELECT * FROM faqs WHERE id = ?')
+      .prepare('SELECT * FROM faq_questions_answers WHERE id = ?')
       .get(id) as unknown as RawFaqRow | undefined;
     return row ? mapFaq(row) : null;
   }
@@ -200,7 +205,7 @@ export class KnowledgeRepository {
     const nowIso = new Date().toISOString();
     const res = this.client.db
       .prepare(
-        `INSERT INTO faqs (
+        `INSERT INTO faq_questions_answers (
           category, question_th, keywords_json, answer_th, related_clinic_id, verified, is_active, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
@@ -232,7 +237,7 @@ export class KnowledgeRepository {
     const nowIso = new Date().toISOString();
     const res = this.client.db
       .prepare(
-        `UPDATE faqs SET
+        `UPDATE faq_questions_answers SET
           category = ?, question_th = ?, keywords_json = ?, answer_th = ?,
           related_clinic_id = ?, verified = ?, is_active = ?, updated_at = ?
          WHERE id = ?`,
@@ -253,7 +258,7 @@ export class KnowledgeRepository {
   }
 
   public deleteFaq(id: number): boolean {
-    const res = this.client.db.prepare('DELETE FROM faqs WHERE id = ?').run(id);
+    const res = this.client.db.prepare('DELETE FROM faq_questions_answers WHERE id = ?').run(id);
     return Number(res.changes) > 0;
   }
 }

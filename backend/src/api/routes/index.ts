@@ -10,12 +10,12 @@ import { registerHealthRoutes } from './server-health.routes.js';
 import { webhookRoutesPlugin } from './line-webhook.routes.js';
 
 export async function registerAllApiRoutes(app: FastifyInstance, ctx: ApiContext): Promise<void> {
-  // 1. Health & Readiness Probes (/health, /ready)
+  // 1. เส้นทางตรวจสุขภาพเซิร์ฟเวอร์ (/health, /ready)
   registerHealthRoutes(app, ctx);
 
-  // 2. LINE Messaging API Webhook (/webhook/line — Scoped Raw-Body HMAC Verification)
+  // 2. เส้นทางรับข้อความจาก LINE Messaging API (/webhook/line — ตรวจลายเซ็น HMAC จาก Raw Body)
   await app.register(webhookRoutesPlugin, ctx);
 
-  // 3. Admin Control Center REST API (/admin/api/* — Cookie Auth + CSRF + Controllers)
+  // 3. เส้นทาง REST API ของหน้าจัดการระบบ (/admin/api/* — ตรวจ Session Cookie + กัน CSRF)
   await app.register(adminRoutesPlugin, ctx);
 }
