@@ -439,7 +439,7 @@ export function ClinicsHoursView({
                 setDraft(emptyClinicDraft());
                 setEditingMode('create');
               }}
-              className="pressable inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-sm font-semibold text-white hover:bg-teal-500 dark:bg-teal-500 dark:text-zinc-950"
+              className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-sm font-semibold text-white hover:bg-teal-500 dark:bg-teal-500 dark:text-zinc-950"
             >
               <Plus className="h-4 w-4" />
               เพิ่มคลินิก
@@ -466,7 +466,7 @@ export function ClinicsHoursView({
                   key={key}
                   type="button"
                   onClick={() => setCatFilter(key)}
-                  className={`pressable rounded-xl px-3.5 py-2 text-sm font-medium transition-colors ${
+                  className={`transition active:scale-[0.98] disabled:active:scale-100 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors ${
                     catFilter === key
                       ? 'bg-teal-500/15 font-semibold text-teal-700 dark:text-teal-300'
                       : 'text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-white/[0.06]'
@@ -492,7 +492,7 @@ export function ClinicsHoursView({
                 <button
                   type="button"
                   onClick={() => void handleVerifyAllClinics()}
-                  className="pressable inline-flex h-10 items-center gap-2 rounded-xl bg-amber-500/15 px-4 text-sm font-semibold text-amber-700 hover:bg-amber-500/25 dark:text-amber-300"
+                  className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-10 items-center gap-2 rounded-xl bg-amber-500/15 px-4 text-sm font-semibold text-amber-700 hover:bg-amber-500/25 dark:text-amber-300"
                 >
                   <CheckCircle2 className="h-4 w-4" />
                   ยืนยันทั้งหมด
@@ -565,7 +565,7 @@ export function ClinicsHoursView({
                           <button
                             type="button"
                             onClick={() => void handleToggleVerify(c)}
-                            className={`pressable inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+                            className={`transition active:scale-[0.98] disabled:active:scale-100 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
                               c.verified
                                 ? 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400'
                                 : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
@@ -584,7 +584,7 @@ export function ClinicsHoursView({
                                 setDraft(clinicToDraft(c));
                                 setEditingMode('edit');
                               }}
-                              className="pressable inline-flex h-9 items-center gap-1.5 rounded-xl border border-zinc-200 px-3.5 text-sm font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/[0.09] dark:text-zinc-200 dark:hover:bg-white/[0.07]"
+                              className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-9 items-center gap-1.5 rounded-xl border border-zinc-200 px-3.5 text-sm font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/[0.09] dark:text-zinc-200 dark:hover:bg-white/[0.07]"
                             >
                               <Edit3 className="h-3.5 w-3.5" />
                               แก้ไข
@@ -592,7 +592,7 @@ export function ClinicsHoursView({
                             <button
                               type="button"
                               onClick={() => void handleDeleteClinic(c)}
-                              className="pressable inline-flex h-9 w-9 items-center justify-center rounded-xl text-zinc-400 hover:bg-rose-500/10 hover:text-rose-500"
+                              className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-9 w-9 items-center justify-center rounded-xl text-zinc-400 hover:bg-rose-500/10 hover:text-rose-500"
                               title="ลบคลินิก"
                             >
                               <Trash2 className="h-4 w-4" />
@@ -751,7 +751,7 @@ export function ClinicsHoursView({
 
               <button
                 type="submit"
-                className="pressable h-10 w-full rounded-xl bg-teal-600 text-sm font-semibold text-white hover:bg-teal-500 dark:bg-teal-500 dark:text-zinc-950"
+                className="transition active:scale-[0.98] disabled:active:scale-100 h-10 w-full rounded-xl bg-teal-600 text-sm font-semibold text-white hover:bg-teal-500 dark:bg-teal-500 dark:text-zinc-950"
               >
                 + บันทึกรายการพิเศษ
               </button>
@@ -865,7 +865,7 @@ export function ClinicsHoursView({
               />
               <button
                 type="submit"
-                className="pressable h-10 rounded-xl bg-zinc-900 text-sm font-semibold text-white hover:bg-zinc-800 sm:col-span-3 dark:bg-white dark:text-zinc-950"
+                className="transition active:scale-[0.98] disabled:active:scale-100 h-10 rounded-xl bg-zinc-900 text-sm font-semibold text-white hover:bg-zinc-800 sm:col-span-3 dark:bg-white dark:text-zinc-950"
               >
                 + เพิ่มวันหยุด
               </button>
@@ -1035,7 +1035,7 @@ export function ClinicsHoursView({
 
               <button
                 type="submit"
-                className="pressable h-11 w-full rounded-xl bg-teal-600 text-sm font-semibold text-white hover:bg-teal-500 dark:bg-teal-500 dark:text-zinc-950"
+                className="transition active:scale-[0.98] disabled:active:scale-100 h-11 w-full rounded-xl bg-teal-600 text-sm font-semibold text-white hover:bg-teal-500 dark:bg-teal-500 dark:text-zinc-950"
               >
                 เผยแพร่ประกาศ
               </button>
@@ -1105,7 +1105,7 @@ export function ClinicsHoursView({
           onClick={() => setEditingMode(null)}
         >
           <div
-            className="modal-animate max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/[0.1] dark:bg-[#14151b]"
+            className="animate-pop max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/[0.1] dark:bg-[#14151b]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-5 flex items-center justify-between border-b border-zinc-100 pb-4 dark:border-white/[0.08]">
@@ -1315,21 +1315,21 @@ export function ClinicsHoursView({
                       <button
                         type="button"
                         onClick={() => applySchedulePreset('office')}
-                        className="pressable rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-zinc-50 dark:border-white/10 dark:bg-zinc-900"
+                        className="transition active:scale-[0.98] disabled:active:scale-100 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-zinc-50 dark:border-white/10 dark:bg-zinc-900"
                       >
                         จ.–ศ. 08:00–16:00
                       </button>
                       <button
                         type="button"
                         onClick={() => applySchedulePreset('split')}
-                        className="pressable rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-zinc-50 dark:border-white/10 dark:bg-zinc-900"
+                        className="transition active:scale-[0.98] disabled:active:scale-100 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-zinc-50 dark:border-white/10 dark:bg-zinc-900"
                       >
                         เช้า+บ่าย จ.–ศ.
                       </button>
                       <button
                         type="button"
                         onClick={() => applySchedulePreset('smc')}
-                        className="pressable rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-zinc-50 dark:border-white/10 dark:bg-zinc-900"
+                        className="transition active:scale-[0.98] disabled:active:scale-100 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium hover:bg-zinc-50 dark:border-white/10 dark:bg-zinc-900"
                       >
                         นอกเวลา SMC
                       </button>
@@ -1351,7 +1351,7 @@ export function ClinicsHoursView({
                             ],
                           }))
                         }
-                        className="pressable rounded-lg bg-teal-500/15 px-3 py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300"
+                        className="transition active:scale-[0.98] disabled:active:scale-100 rounded-lg bg-teal-500/15 px-3 py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300"
                       >
                         + เพิ่มรอบ
                       </button>
@@ -1455,14 +1455,14 @@ export function ClinicsHoursView({
                 <button
                   type="button"
                   onClick={() => setEditingMode(null)}
-                  className="pressable h-10 rounded-xl border border-zinc-200 px-5 font-medium dark:border-white/10"
+                  className="transition active:scale-[0.98] disabled:active:scale-100 h-10 rounded-xl border border-zinc-200 px-5 font-medium dark:border-white/10"
                 >
                   ยกเลิก
                 </button>
                 <button
                   type="submit"
                   disabled={savingClinic}
-                  className="pressable h-10 rounded-xl bg-teal-600 px-6 font-semibold text-white hover:bg-teal-500 disabled:opacity-50 dark:bg-teal-500 dark:text-zinc-950"
+                  className="transition active:scale-[0.98] disabled:active:scale-100 h-10 rounded-xl bg-teal-600 px-6 font-semibold text-white hover:bg-teal-500 disabled:opacity-50 dark:bg-teal-500 dark:text-zinc-950"
                 >
                   {savingClinic ? 'กำลังบันทึก...' : 'บันทึกข้อมูล'}
                 </button>

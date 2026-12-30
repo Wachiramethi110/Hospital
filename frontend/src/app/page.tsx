@@ -16,6 +16,7 @@ import {
   ChevronDown,
   Command,
   LayoutDashboard,
+  Lock,
   LogOut,
   Menu,
   MessageSquare,
@@ -24,6 +25,7 @@ import {
   PanelLeftOpen,
   Search,
   Settings,
+  Shield,
   Sun,
   Volume2,
   VolumeX,
@@ -32,7 +34,15 @@ import {
 import { LoginScreen } from '@/screens/LoginPage';
 import { OverviewView } from '@/screens/DashboardPage';
 import { apiFetch, playChime, UnauthorizedError } from '@/helpers/backend-api';
-import type { ChatSession, Clinic, OverviewResponse, WorkspaceId } from '@/helpers/data-types';
+import type {
+  AdminRole,
+  ChatSession,
+  Clinic,
+  ConcurrencyStats,
+  LiveAvailabilityStatus,
+  OverviewResponse,
+  WorkspaceId,
+} from '@/helpers/data-types';
 
 function WorkspaceSkeleton() {
   return (
@@ -135,8 +145,10 @@ const NAV_ITEMS: NavMenuItem[] = [
 export default function AdminControlCenterPage() {
   const [authState, setAuthState] = useState<'checking' | 'guest' | 'authed'>('checking');
   const [username, setUsername] = useState('Admin');
+  const [userRole, setUserRole] = useState<AdminRole>('admin');
   const [isDark, setIsDark] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const isSuperadmin = userRole === 'superadmin';
 
   const [workspace, setWorkspace] = useState<WorkspaceId>('overview');
   const [subTab, setSubTab] = useState<string | undefined>(undefined);
@@ -155,6 +167,13 @@ export default function AdminControlCenterPage() {
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [clinics, setClinics] = useState<Clinic[]>([]);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [concurrency, setConcurrency] = useState<ConcurrencyStats | null>(null);
+  const [liveAvailability, setLiveAvailability] = useState<LiveAvailabilityStatus | null>(null);
+  const [realtimeSignal, setRealtimeSignal] = useState<{ tick: number; userId: string }>({
+    tick: 0,
+    userId: '',
+  });
+  const [sseConnected, setSseConnected] = useState(false);
   const [totalUnread, setTotalUnread] = useState(0);
   const [waitingCount, setWaitingCount] = useState(0);
   const [selectedChatUserId, setSelectedChatUserId] = useState<string | null>(null);
@@ -234,17 +253,25 @@ export default function AdminControlCenterPage() {
     });
   }, []);
 
-  const navigateTo = useCallback((ws: WorkspaceId, sub?: string) => {
-    const item = NAV_ITEMS.find((n) => n.id === ws);
-    setWorkspace(ws);
-    setSubTab(sub ?? item?.defaultSubTab);
-    setExpandedMenus((prev) => ({ ...prev, [ws]: true }));
-    setMobileMenuOpen(false);
-    setHeaderMenuOpen(false);
-    if (typeof window !== 'undefined') {
-      window.history.replaceState(null, '', `#${ws}`);
-    }
-  }, []);
+  const navigateTo = useCallback(
+    (ws: WorkspaceId, sub?: string) => {
+      // ป้องกันผู้ใช้ทั่วไป (Admin/Staff) กดเข้าเมนูทดสอบและตั้งค่าของ Superadmin
+      if (ws === 'system' && userRole !== 'superadmin') {
+        showToast('เมนูทดสอบและตั้งค่าสงวนสิทธิ์เฉพาะ Superadmin เท่านั้น');
+        return;
+      }
+      const item = NAV_ITEMS.find((n) => n.id === ws);
+      setWorkspace(ws);
+      setSubTab(sub ?? item?.defaultSubTab);
+      setExpandedMenus((prev) => ({ ...prev, [ws]: true }));
+      setMobileMenuOpen(false);
+      setHeaderMenuOpen(false);
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', `#${ws}`);
+      }
+    },
+    [userRole, showToast],
+  );
 
   // Live Bangkok Clock
   useEffect(() => {
@@ -287,10 +314,14 @@ export default function AdminControlCenterPage() {
         waitingCount: number;
         totalUnread: number;
         latestUserMsgId: number;
+        concurrency?: ConcurrencyStats;
+        liveAvailability?: LiveAvailabilityStatus;
         sessions: ChatSession[];
       }>('/admin/api/handover/sessions');
 
       setSessions(res.sessions || []);
+      if (res.concurrency) setConcurrency(res.concurrency);
+      if (res.liveAvailability) setLiveAvailability(res.liveAvailability);
       setTotalUnread(res.totalUnread || 0);
       setWaitingCount(res.waitingCount || 0);
       setSelectedChatUserId((curr) => curr ?? res.sessions?.[0]?.user_id ?? null);
@@ -321,10 +352,11 @@ export default function AdminControlCenterPage() {
 
   // Initial Auth Check
   useEffect(() => {
-    apiFetch<{ authenticated: boolean; username?: string }>('/admin/api/me')
+    apiFetch<{ authenticated: boolean; username?: string; role?: AdminRole }>('/admin/api/me')
       .then((res) => {
         if (res.authenticated) {
           if (res.username) setUsername(res.username);
+          setUserRole(res.role ?? 'admin');
           setAuthState('authed');
         } else {
           setAuthState('guest');
@@ -333,21 +365,51 @@ export default function AdminControlCenterPage() {
       .catch(() => setAuthState('guest'));
   }, []);
 
-  // Load & Poll when Authenticated
+  // Load, Real-Time SSE Push (<50ms), & Safety Fallback Poll when Authenticated
   useEffect(() => {
     if (authState !== 'authed') return;
     void loadCoreData();
     void pollHandoverSessions();
 
+    let sse: EventSource | null = null;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    if (typeof EventSource !== 'undefined') {
+      sse = new EventSource('/admin/api/handover/stream');
+      sse.addEventListener('connected', () => setSseConnected(true));
+      sse.addEventListener('chat_update', (ev) => {
+        setSseConnected(true);
+        let uid = '*';
+        try {
+          const parsed = JSON.parse((ev as MessageEvent).data) as { userId?: string };
+          if (parsed?.userId) uid = parsed.userId;
+        } catch {
+          // ignore
+        }
+        if (debounceTimer) clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => {
+          void pollHandoverSessions();
+          setRealtimeSignal((prev) => ({ tick: prev.tick + 1, userId: uid }));
+        }, 50);
+      });
+      sse.onerror = () => {
+        setSseConnected(false);
+      };
+    }
+
+    // โพลสำรองเบาๆ ทุก 12 วินาที (เฉพาะกรณี SSE หลุดชั่วคราว)
     const chatTimer = setInterval(() => {
       void pollHandoverSessions();
-    }, 3000);
+    }, 12000);
 
     const overviewTimer = setInterval(() => {
       void loadCoreData();
     }, 20000);
 
     return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      if (sse) sse.close();
+      setSseConnected(false);
       clearInterval(chatTimer);
       clearInterval(overviewTimer);
     };
@@ -427,8 +489,13 @@ export default function AdminControlCenterPage() {
   if (authState === 'guest') {
     return (
       <LoginScreen
-        onSuccess={() => {
+        onSuccess={(user) => {
           lastSeenUserMsgIdRef.current = null;
+          setUsername(user.username);
+          setUserRole(user.role);
+          if (user.role !== 'superadmin' && workspace === 'system') {
+            setWorkspace('overview');
+          }
           setAuthState('authed');
         }}
         isDark={isDark}
@@ -437,9 +504,12 @@ export default function AdminControlCenterPage() {
     );
   }
 
+  const visibleNavItems = isSuperadmin
+    ? NAV_ITEMS
+    : NAV_ITEMS.filter((item) => item.id !== 'system');
   const unansweredBadge = overview?.analytics.unanswered_pending ?? 0;
   const chatBadge = totalUnread > 0 ? totalUnread : waitingCount;
-  const currentNav = NAV_ITEMS.find((n) => n.id === workspace) || NAV_ITEMS[0]!;
+  const currentNav = visibleNavItems.find((n) => n.id === workspace) || visibleNavItems[0]!;
   const currentSubItem = currentNav.children?.find(
     (c) => c.subTab === (subTab ?? currentNav.defaultSubTab),
   );
@@ -496,9 +566,9 @@ export default function AdminControlCenterPage() {
             </button>
           </div>
 
-          {/* 5 Workspaces with Expandable Dropdown Sub-Menus */}
+          {/* Workspaces with Expandable Dropdown Sub-Menus (ซ่อนเมนูระบบสำหรับ Admin ทั่วไป) */}
           <nav className="space-y-1.5">
-            {NAV_ITEMS.map((item) => {
+            {visibleNavItems.map((item) => {
               const Icon = item.icon;
               const active = workspace === item.id;
               const hasChildren = Boolean(item.children && item.children.length > 0);
@@ -528,7 +598,7 @@ export default function AdminControlCenterPage() {
                           navigateTo(item.id);
                         }
                       }}
-                      className="pressable flex min-w-0 flex-1 items-center justify-between px-3.5 py-2.5 text-left text-[15px] font-medium"
+                      className="transition active:scale-[0.98] disabled:active:scale-100 flex min-w-0 flex-1 items-center justify-between px-3.5 py-2.5 text-left text-[15px] font-medium"
                     >
                       <span className="flex min-w-0 items-center gap-3">
                         <Icon
@@ -584,7 +654,7 @@ export default function AdminControlCenterPage() {
                             key={child.subTab}
                             type="button"
                             onClick={() => navigateTo(item.id, child.subTab)}
-                            className={`pressable flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                            className={`transition active:scale-[0.98] disabled:active:scale-100 flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-colors ${
                               isChildActive
                                 ? 'bg-teal-500/10 font-semibold text-teal-700 dark:bg-teal-500/14 dark:text-teal-300'
                                 : 'text-zinc-500 hover:bg-zinc-100/80 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/[0.05] dark:hover:text-zinc-100'
@@ -628,7 +698,7 @@ export default function AdminControlCenterPage() {
                 type="button"
                 onClick={toggleSound}
                 title={soundEnabled ? 'เปิดเสียงแจ้งเตือนอยู่' : 'ปิดเสียงแจ้งเตือนอยู่'}
-                className="pressable inline-flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-200 text-zinc-500 hover:text-zinc-900 dark:border-white/[0.09] dark:text-zinc-400 dark:hover:text-white"
+                className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-200 text-zinc-500 hover:text-zinc-900 dark:border-white/[0.09] dark:text-zinc-400 dark:hover:text-white"
               >
                 {soundEnabled ? (
                   <Volume2 className="h-4.5 w-4.5 text-teal-500" />
@@ -636,15 +706,29 @@ export default function AdminControlCenterPage() {
                   <VolumeX className="h-4.5 w-4.5" />
                 )}
               </button>
-              <span className="text-sm font-medium text-zinc-600 dark:text-zinc-300">
-                {username}
-              </span>
+              <div className="min-w-0">
+                <div className="truncate text-sm font-medium text-zinc-700 dark:text-zinc-200">
+                  {username}
+                </div>
+                <div className="flex items-center gap-1 text-[11px] font-semibold">
+                  {isSuperadmin ? (
+                    <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
+                      <Shield className="h-3 w-3" />
+                      Superadmin
+                    </span>
+                  ) : (
+                    <span className="text-zinc-400">
+                      {userRole === 'staff' ? 'เจ้าหน้าที่' : 'แอดมิน'}
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
 
             <button
               type="button"
               onClick={() => void handleLogout()}
-              className="pressable inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-sm font-medium text-zinc-500 hover:bg-rose-500/10 hover:text-rose-500 dark:text-zinc-400"
+              className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-sm font-medium text-zinc-500 hover:bg-rose-500/10 hover:text-rose-500 dark:text-zinc-400"
             >
               <LogOut className="h-4 w-4" />
               <span>ออก</span>
@@ -673,7 +757,7 @@ export default function AdminControlCenterPage() {
               type="button"
               onClick={toggleSidebarCollapsed}
               title={sidebarCollapsed ? 'แสดงแถบเมนูด้านซ้าย' : 'ซ่อนแถบเมนูด้านซ้ายเพื่อเพิ่มพื้นที่อ่าน'}
-              className="pressable hidden h-9 w-9 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 lg:inline-flex dark:border-white/[0.09] dark:bg-[#111216] dark:text-zinc-300 dark:hover:bg-white/[0.06] dark:hover:text-white"
+              className="transition active:scale-[0.98] disabled:active:scale-100 hidden h-9 w-9 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 lg:inline-flex dark:border-white/[0.09] dark:bg-[#111216] dark:text-zinc-300 dark:hover:bg-white/[0.06] dark:hover:text-white"
             >
               {sidebarCollapsed ? (
                 <PanelLeftOpen className="h-4.5 w-4.5 text-teal-600 dark:text-teal-400" />
@@ -687,7 +771,7 @@ export default function AdminControlCenterPage() {
               <button
                 type="button"
                 onClick={() => setHeaderMenuOpen((v) => !v)}
-                className="pressable inline-flex h-9 items-center gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/90 px-3 text-sm font-bold text-zinc-900 hover:border-zinc-300 hover:bg-white dark:border-white/[0.09] dark:bg-[#111216] dark:text-zinc-100 dark:hover:border-white/[0.18]"
+                className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-9 items-center gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/90 px-3 text-sm font-bold text-zinc-900 hover:border-zinc-300 hover:bg-white dark:border-white/[0.09] dark:bg-[#111216] dark:text-zinc-100 dark:hover:border-white/[0.18]"
               >
                 <currentNav.icon className="h-4 w-4 text-teal-600 dark:text-teal-400" />
                 <span>{currentNav.label}</span>
@@ -704,12 +788,12 @@ export default function AdminControlCenterPage() {
               </button>
 
               {headerMenuOpen && (
-                <div className="modal-animate absolute top-11 left-0 z-50 w-72 overflow-hidden rounded-2xl border border-zinc-200 bg-white p-2 shadow-2xl dark:border-white/[0.1] dark:bg-[#14161e]">
+                <div className="animate-pop absolute top-11 left-0 z-50 w-72 overflow-hidden rounded-2xl border border-zinc-200 bg-white p-2 shadow-2xl dark:border-white/[0.1] dark:bg-[#14161e]">
                   <div className="px-2.5 py-1.5 text-xs font-semibold text-zinc-400">
                     สลับเมนูทำงานด่วน
                   </div>
                   <div className="max-h-[70vh] space-y-1 overflow-y-auto">
-                    {NAV_ITEMS.map((item) => {
+                    {visibleNavItems.map((item) => {
                       const Icon = item.icon;
                       const isActiveWs = workspace === item.id;
                       return (
@@ -776,7 +860,7 @@ export default function AdminControlCenterPage() {
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
-              className="pressable inline-flex h-9 items-center gap-2.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-500 hover:border-zinc-300 hover:text-zinc-900 dark:border-white/[0.09] dark:bg-[#111216] dark:text-zinc-400 dark:hover:border-white/[0.18] dark:hover:text-zinc-100"
+              className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-9 items-center gap-2.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-500 hover:border-zinc-300 hover:text-zinc-900 dark:border-white/[0.09] dark:bg-[#111216] dark:text-zinc-400 dark:hover:border-white/[0.18] dark:hover:text-zinc-100"
             >
               <Search className="h-4 w-4" />
               <span className="hidden sm:inline">ค้นหาด่วน...</span>
@@ -789,7 +873,7 @@ export default function AdminControlCenterPage() {
               type="button"
               onClick={toggleTheme}
               title="สลับโหมดมืด / สว่าง"
-              className="pressable inline-flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900 dark:border-white/[0.09] dark:bg-[#111216] dark:text-zinc-300 dark:hover:text-white"
+              className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900 dark:border-white/[0.09] dark:bg-[#111216] dark:text-zinc-300 dark:hover:text-white"
             >
               {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
@@ -807,6 +891,7 @@ export default function AdminControlCenterPage() {
           {workspace === 'overview' && (
             <OverviewView
               data={overview}
+              isSuperadmin={isSuperadmin}
               onRefresh={() => void loadCoreData()}
               onVerifyAll={handleVerifyAll}
               onSyncWebhook={handleSyncWebhook}
@@ -819,6 +904,11 @@ export default function AdminControlCenterPage() {
             <LiveChatView
               sessions={sessions}
               clinics={clinics}
+              concurrency={concurrency}
+              liveAvailability={liveAvailability}
+              currentUsername={username}
+              realtimeSignal={realtimeSignal}
+              sseConnected={sseConnected}
               selectedUserId={selectedChatUserId}
               subTab={subTab}
               onSelectUser={(uid) => {
@@ -849,15 +939,35 @@ export default function AdminControlCenterPage() {
             />
           )}
 
-          {workspace === 'system' && (
-            <SystemSimView
-              runtimeStatus={overview?.runtimeStatus ?? null}
-              subTab={subTab}
-              onSyncWebhook={handleSyncWebhook}
-              onRefreshOverview={loadCoreData}
-              onToast={showToast}
-            />
-          )}
+          {workspace === 'system' &&
+            (isSuperadmin ? (
+              <SystemSimView
+                runtimeStatus={overview?.runtimeStatus ?? null}
+                subTab={subTab}
+                onSyncWebhook={handleSyncWebhook}
+                onRefreshOverview={loadCoreData}
+                onToast={showToast}
+              />
+            ) : (
+              <div className="mx-auto mt-10 max-w-lg rounded-2xl border border-zinc-200/80 bg-white p-8 text-center dark:border-white/[0.08] dark:bg-[#111216]">
+                <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-500/12 text-amber-600 dark:text-amber-400">
+                  <Lock className="h-6 w-6" />
+                </div>
+                <h2 className="text-lg font-bold text-zinc-900 dark:text-white">
+                  สงวนสิทธิ์เฉพาะ Superadmin เท่านั้น
+                </h2>
+                <p className="mt-2 text-sm leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  เมนูทดสอบระบบ, ตั้งค่าโรงพยาบาล, ฐานข้อมูล และการจัดการบัญชีผู้ใช้สามารถแก้ไขได้โดยผู้ดูแลระบบสูงสุด (Superadmin) เท่านั้น หากพบปัญหาหรือต้องการเปลี่ยนรหัสผ่านกรุณาติดต่อ Superadmin
+                </p>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('overview')}
+                  className="mt-6 inline-flex h-10 items-center justify-center rounded-xl bg-teal-600 px-5 text-sm font-semibold text-white transition hover:bg-teal-500 active:scale-[0.98] dark:bg-teal-500 dark:text-zinc-950"
+                >
+                  กลับไปหน้าภาพรวมระบบ
+                </button>
+              </div>
+            ))}
         </main>
       </div>
 
@@ -866,6 +976,7 @@ export default function AdminControlCenterPage() {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         onNavigate={navigateTo}
+        isSuperadmin={isSuperadmin}
         clinics={clinics}
         sessions={sessions}
         onSelectChatUser={(uid) => setSelectedChatUserId(uid)}
@@ -876,7 +987,7 @@ export default function AdminControlCenterPage() {
 
       {/* Incoming Live Chat Alert */}
       {incomingAlert && workspace !== 'livechat' && (
-        <div className="modal-animate fixed right-6 bottom-6 z-50 flex max-w-md items-start gap-3.5 rounded-2xl border border-teal-500/35 bg-white p-4 shadow-2xl dark:bg-[#15171f]">
+        <div className="animate-pop fixed right-6 bottom-6 z-50 flex max-w-md items-start gap-3.5 rounded-2xl border border-teal-500/35 bg-white p-4 shadow-2xl dark:bg-[#15171f]">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-500/15 text-teal-600 dark:text-teal-400">
             <MessageSquare className="h-5 w-5" />
           </div>
@@ -914,7 +1025,7 @@ export default function AdminControlCenterPage() {
 
       {/* Clean Toast */}
       {toastMsg && (
-        <div className="modal-animate fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full border border-zinc-200 bg-zinc-900 px-5 py-2.5 text-sm font-medium text-white shadow-xl dark:border-white/10 dark:bg-white dark:text-zinc-950">
+        <div className="animate-pop fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full border border-zinc-200 bg-zinc-900 px-5 py-2.5 text-sm font-medium text-white shadow-xl dark:border-white/10 dark:bg-white dark:text-zinc-950">
           {toastMsg}
         </div>
       )}

@@ -36,6 +36,7 @@ export interface AiResponder {
   isConfigured(): boolean;
   getActiveModel?(): string;
   getCircuitStatus(): CircuitBreakerSnapshot;
+  clearCache?(): void;
   answerGrounded(request: GroundedAiRequest): Promise<GroundedAiResponse | null>;
 }
 
@@ -88,6 +89,13 @@ export class GeminiGroundedService implements AiResponder {
   private readonly modelChain: string[];
   private activeModel: string;
 
+  // ระบบจำกัดคำขอ AI พร้อมกัน + แคชคำถามซ้ำ (รองรับผู้ใช้ถามเรื่องเดียวกันพร้อมกันจำนวนมากโดยไม่ติด 429)
+  private readonly maxConcurrentAi: number;
+  private activeAiCalls = 0;
+  private readonly aiWaitQueue: Array<() => void> = [];
+  private readonly responseCache = new Map<string, { res: GroundedAiResponse; expiresAt: number }>();
+  private readonly inFlightQueries = new Map<string, Promise<GroundedAiResponse | null>>();
+
   constructor(
     private readonly options: {
       apiKey: string;
@@ -96,6 +104,7 @@ export class GeminiGroundedService implements AiResponder {
       timeoutMs: number;
       failureThreshold?: number;
       cooldownMs?: number;
+      maxConcurrentAi?: number;
     },
   ) {
     this.client =
@@ -106,6 +115,7 @@ export class GeminiGroundedService implements AiResponder {
       options.failureThreshold ?? 3,
       options.cooldownMs ?? 60_000,
     );
+    this.maxConcurrentAi = Math.max(1, options.maxConcurrentAi ?? 8);
 
     // รองรับทั้งคีย์ที่เปิดใช้ gemini-2.5-flash และคีย์รุ่นใหม่ที่ Google ย้ายไป gemini-3.5-flash-lite อัตโนมัติโดยไม่ล่ม
     const candidates = [
@@ -130,151 +140,238 @@ export class GeminiGroundedService implements AiResponder {
     return this.breaker.getSnapshot();
   }
 
+  /** ล้างแคชคำตอบ AI ทันทีเมื่อแอดมินอัปเดตข้อมูลคลินิก ประกาศ หรือ FAQ */
+  public clearCache(): void {
+    this.responseCache.clear();
+  }
+
+  private buildCacheKey(request: GroundedAiRequest): string {
+    const normalized = request.userQuery.toLowerCase().replace(/\s+/g, ' ').trim();
+    const datePart = request.nowBangkokLabel.slice(0, 24);
+    return `${datePart}::${normalized}`;
+  }
+
+  /** จองสล็อตเรียก AI พร้อมกันไม่เกิน maxConcurrentAi (รอคิวแบบ FIFO พร้อม Timeout กันค้าง) */
+  private async acquireAiSlot(waitTimeoutMs: number): Promise<boolean> {
+    if (this.activeAiCalls < this.maxConcurrentAi) {
+      this.activeAiCalls += 1;
+      return true;
+    }
+
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const grant = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.activeAiCalls += 1;
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        const idx = this.aiWaitQueue.indexOf(grant);
+        if (idx !== -1) this.aiWaitQueue.splice(idx, 1);
+        resolve(false);
+      }, waitTimeoutMs);
+
+      this.aiWaitQueue.push(grant);
+    });
+  }
+
+  private releaseAiSlot(): void {
+    this.activeAiCalls = Math.max(0, this.activeAiCalls - 1);
+    const next = this.aiWaitQueue.shift();
+    if (next) next();
+  }
+
   public async answerGrounded(request: GroundedAiRequest): Promise<GroundedAiResponse | null> {
     if (!this.client) return null;
     if (!this.breaker.canRequest()) return null;
 
-    const userPrompt = [
-      `เวลาปัจจุบัน (ประเทศไทย): ${request.nowBangkokLabel}`,
-      '',
-      '[ข้อมูลโรงพยาบาลกาฬสินธุ์]',
-      request.hospitalProfileText,
-      '',
-      '[สถานะคลินิกและเวลาทำการแบบเรียลไทม์]',
-      request.liveScheduleSummary,
-      '',
-      '[ประกาศโรงพยาบาลที่มีผลตอนนี้]',
-      request.activeAnnouncementsText || 'ไม่มีประกาศพิเศษ',
-      '',
-      '[คลังคำถาม-คำตอบที่คัดกรองด้วย Keyword Scoring (Top 5–10)]',
-      request.relevantFaqsText || 'ไม่พบ FAQ ที่ตรงโดยตรง',
-      '',
-      `รหัสคลินิกที่ใช้ได้สำหรับ relatedClinicId: ${request.availableClinicIds.join(', ')}`,
-      '',
-      `ข้อความจากผู้ป่วย: "${request.userQuery}"`,
-    ].join('\n');
-
-    // เรียงลำดับลองโมเดลที่ใช้งานสำเร็จล่าสุดขึ้นก่อน หากติด 404 (โมเดลถูกปลดสำหรับคีย์ใหม่) จะสลับไปโมเดลถัดไปทันที
-    const orderedModels = [
-      this.activeModel,
-      ...this.modelChain.filter((m) => m !== this.activeModel),
-    ];
-
-    for (const candidateModel of orderedModels) {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        const apiPromise = this.client.models.generateContent({
-          model: candidateModel,
-          contents: userPrompt,
-          config: {
-            systemInstruction: SYSTEM_INSTRUCTION,
-            temperature: 0.1,
-            maxOutputTokens: 700,
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                answer: {
-                  type: Type.STRING,
-                  description:
-                    'คำตอบภาษาไทยสุภาพ กระชับ อ้างอิงบริบทเท่านั้น (หากไม่มีข้อมูลในบริบทต้องขึ้นต้นด้วย "[UNKNOWN] ")',
-                },
-                isUnknown: {
-                  type: Type.BOOLEAN,
-                  description: 'true หากไม่มีข้อมูลในบริบทและต้องบันทึกเข้า Active Learning',
-                },
-                confidence: {
-                  type: Type.NUMBER,
-                  description: 'ความมั่นใจ 0.0 ถึง 1.0 ว่าข้อมูลในบริบทตอบคำถามนี้ได้จริง',
-                },
-                citedSources: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                  description: 'แหล่งข้อมูลที่ใช้อ้างอิง เช่น clinic:medicine, faq:10',
-                },
-                relatedClinicId: {
-                  type: Type.STRING,
-                  nullable: true,
-                  description: 'id ของคลินิกที่เกี่ยวข้องจากรายการที่ให้ไว้ หรือ null',
-                },
-                needsHumanHandover: {
-                  type: Type.BOOLEAN,
-                  description: 'true หากข้อมูลไม่พอหรือเป็นเคสเฉพาะบุคคลที่ต้องให้เจ้าหน้าที่ช่วย',
-                },
-                suggestedFollowups: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                  description: 'คำถามสั้นๆ ถัดไปที่ผู้ใช้อาจอยากกดดู (ไม่เกิน 3 ข้อ)',
-                },
-              },
-              required: ['answer', 'isUnknown', 'confidence', 'needsHumanHandover'],
-            },
-          },
-        });
-
-        const timeoutPromise = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            reject(new Error(`Gemini timeout after ${this.options.timeoutMs}ms`));
-          }, this.options.timeoutMs);
-        });
-
-        const response = await Promise.race([apiPromise, timeoutPromise]);
-        const rawText = response.text?.trim();
-        if (!rawText) {
-          this.breaker.recordFailure();
-          return null;
-        }
-
-        const jsonParsed = JSON.parse(rawText);
-        const validated = aiOutputSchema.safeParse(jsonParsed);
-        if (!validated.success) {
-          this.breaker.recordFailure();
-          return null;
-        }
-
-        // จดจำโมเดลที่เรียกสำเร็จไว้ใช้งานในครั้งถัดไปโดยไม่ต้องเสียเวลาลองซ้ำ
-        this.activeModel = candidateModel;
-        this.breaker.recordSuccess();
-
-        const data = validated.data;
-        const { hasUnknownTag, cleanAnswer } = stripUnknownTag(data.answer);
-        const detectedUnknown = Boolean(data.isUnknown || hasUnknownTag);
-
-        const validClinicId =
-          data.relatedClinicId && request.availableClinicIds.includes(data.relatedClinicId)
-            ? data.relatedClinicId
-            : null;
-
-        return {
-          answer:
-            cleanAnswer ||
-            'ขออภัยค่ะ ระบบยังไม่มีข้อมูลส่วนนี้โดยตรง แนะนำติดต่อสอบถามประชาสัมพันธ์ รพ.กาฬสินธุ์ โทร 043-810299 ค่ะ',
-          isUnknown: detectedUnknown,
-          confidence: detectedUnknown ? Math.min(data.confidence, 0.25) : data.confidence,
-          citedSources: data.citedSources,
-          relatedClinicId: validClinicId,
-          needsHumanHandover: detectedUnknown ? true : data.needsHumanHandover,
-          suggestedFollowups: data.suggestedFollowups,
-          modelUsed: candidateModel,
-        };
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        const status = (err as { status?: number } | undefined)?.status;
-        const isModelUnavailable =
-          status === 404 || /no longer available|not found|not supported/i.test(msg);
-
-        if (isModelUnavailable && candidateModel !== orderedModels[orderedModels.length - 1]) {
-          // โมเดลชื่อนี้ถูกปิดสำหรับคีย์ใหม่ -> ลองโมเดลสำรองตัวถัดไปทันทีโดยไม่นับเป็นความล้มเหลวของระบบ
-          continue;
-        }
-
-        this.breaker.recordFailure();
-        return null;
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
+    const cacheKey = this.buildCacheKey(request);
+    const now = Date.now();
+    const cached = this.responseCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return cached.res;
     }
 
-    return null;
+    // Singleflight: หากมีผู้ป่วยหลายคนถามประโยคเดียวกันในวินาทีเดียวกัน ให้รอผลจากคำขอแรกชุดเดียว (ลดการยิง AI ซ้ำ)
+    const inFlight = this.inFlightQueries.get(cacheKey);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const work = this.executeGroundedCall(request, cacheKey).finally(() => {
+      this.inFlightQueries.delete(cacheKey);
+    });
+    this.inFlightQueries.set(cacheKey, work);
+    return work;
+  }
+
+  private async executeGroundedCall(
+    request: GroundedAiRequest,
+    cacheKey: string,
+  ): Promise<GroundedAiResponse | null> {
+    const acquired = await this.acquireAiSlot(this.options.timeoutMs);
+    if (!acquired) return null;
+
+    try {
+      const userPrompt = [
+        `เวลาปัจจุบัน (ประเทศไทย): ${request.nowBangkokLabel}`,
+        '',
+        '[ข้อมูลโรงพยาบาลกาฬสินธุ์]',
+        request.hospitalProfileText,
+        '',
+        '[สถานะคลินิกและเวลาทำการแบบเรียลไทม์]',
+        request.liveScheduleSummary,
+        '',
+        '[ประกาศโรงพยาบาลที่มีผลตอนนี้]',
+        request.activeAnnouncementsText || 'ไม่มีประกาศพิเศษ',
+        '',
+        '[คลังคำถาม-คำตอบที่คัดกรองด้วย Keyword Scoring (Top 5–10)]',
+        request.relevantFaqsText || 'ไม่พบ FAQ ที่ตรงโดยตรง',
+        '',
+        `รหัสคลินิกที่ใช้ได้สำหรับ relatedClinicId: ${request.availableClinicIds.join(', ')}`,
+        '',
+        `ข้อความจากผู้ป่วย: "${request.userQuery}"`,
+      ].join('\n');
+
+      // เรียงลำดับลองโมเดลที่ใช้งานสำเร็จล่าสุดขึ้นก่อน หากติด 404 (โมเดลถูกปลดสำหรับคีย์ใหม่) จะสลับไปโมเดลถัดไปทันที
+      const orderedModels = [
+        this.activeModel,
+        ...this.modelChain.filter((m) => m !== this.activeModel),
+      ];
+
+      for (const candidateModel of orderedModels) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const apiPromise = this.client!.models.generateContent({
+            model: candidateModel,
+            contents: userPrompt,
+            config: {
+              systemInstruction: SYSTEM_INSTRUCTION,
+              temperature: 0.1,
+              maxOutputTokens: 500,
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  answer: {
+                    type: Type.STRING,
+                    description:
+                      'คำตอบภาษาไทยสุภาพ กระชับ อ้างอิงบริบทเท่านั้น (หากไม่มีข้อมูลในบริบทต้องขึ้นต้นด้วย "[UNKNOWN] ")',
+                  },
+                  isUnknown: {
+                    type: Type.BOOLEAN,
+                    description: 'true หากไม่มีข้อมูลในบริบทและต้องบันทึกเข้า Active Learning',
+                  },
+                  confidence: {
+                    type: Type.NUMBER,
+                    description: 'ความมั่นใจ 0.0 ถึง 1.0 ว่าข้อมูลในบริบทตอบคำถามนี้ได้จริง',
+                  },
+                  citedSources: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                    description: 'แหล่งข้อมูลที่ใช้อ้างอิง เช่น clinic:medicine, faq:10',
+                  },
+                  relatedClinicId: {
+                    type: Type.STRING,
+                    nullable: true,
+                    description: 'id ของคลินิกที่เกี่ยวข้องจากรายการที่ให้ไว้ หรือ null',
+                  },
+                  needsHumanHandover: {
+                    type: Type.BOOLEAN,
+                    description: 'true หากข้อมูลไม่พอหรือเป็นเคสเฉพาะบุคคลที่ต้องให้เจ้าหน้าที่ช่วย',
+                  },
+                  suggestedFollowups: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                    description: 'คำถามสั้นๆ ถัดไปที่ผู้ใช้อาจอยากกดดู (ไม่เกิน 3 ข้อ)',
+                  },
+                },
+                required: ['answer', 'isUnknown', 'confidence', 'needsHumanHandover'],
+              },
+            },
+          });
+
+          const timeoutPromise = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              reject(new Error(`Gemini timeout after ${this.options.timeoutMs}ms`));
+            }, this.options.timeoutMs);
+          });
+
+          const response = await Promise.race([apiPromise, timeoutPromise]);
+          const rawText = response.text?.trim();
+          if (!rawText) {
+            this.breaker.recordFailure();
+            return null;
+          }
+
+          const jsonParsed = JSON.parse(rawText);
+          const validated = aiOutputSchema.safeParse(jsonParsed);
+          if (!validated.success) {
+            this.breaker.recordFailure();
+            return null;
+          }
+
+          // จดจำโมเดลที่เรียกสำเร็จไว้ใช้งานในครั้งถัดไปโดยไม่ต้องเสียเวลาลองซ้ำ
+          this.activeModel = candidateModel;
+          this.breaker.recordSuccess();
+
+          const data = validated.data;
+          const { hasUnknownTag, cleanAnswer } = stripUnknownTag(data.answer);
+          const detectedUnknown = Boolean(data.isUnknown || hasUnknownTag);
+
+          const validClinicId =
+            data.relatedClinicId && request.availableClinicIds.includes(data.relatedClinicId)
+              ? data.relatedClinicId
+              : null;
+
+          const result: GroundedAiResponse = {
+            answer:
+              cleanAnswer ||
+              'ขออภัยค่ะ ระบบยังไม่มีข้อมูลส่วนนี้โดยตรง แนะนำติดต่อสอบถามประชาสัมพันธ์ รพ.กาฬสินธุ์ โทร 043-810299 ค่ะ',
+            isUnknown: detectedUnknown,
+            confidence: detectedUnknown ? Math.min(data.confidence, 0.25) : data.confidence,
+            citedSources: data.citedSources,
+            relatedClinicId: validClinicId,
+            needsHumanHandover: detectedUnknown ? true : data.needsHumanHandover,
+            suggestedFollowups: data.suggestedFollowups,
+            modelUsed: candidateModel,
+          };
+
+          // เก็บแคช 60 วินาทีเฉพาะคำตอบที่มั่นใจและไม่ใช่ [UNKNOWN] เพื่อตอบผู้ป่วยที่ถามซ้ำพร้อมกันใน < 1ms
+          if (!result.isUnknown && result.confidence >= 0.5) {
+            if (this.responseCache.size >= 250) {
+              const oldest = this.responseCache.keys().next().value;
+              if (oldest) this.responseCache.delete(oldest);
+            }
+            this.responseCache.set(cacheKey, { res: result, expiresAt: Date.now() + 60_000 });
+          }
+
+          return result;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          const status = (err as { status?: number } | undefined)?.status;
+          const isModelUnavailable =
+            status === 404 || /no longer available|not found|not supported|thinking/i.test(msg);
+
+          if (isModelUnavailable && candidateModel !== orderedModels[orderedModels.length - 1]) {
+            // โมเดลชื่อนี้ถูกปิดสำหรับคีย์ใหม่ -> ลองโมเดลสำรองตัวถัดไปทันทีโดยไม่นับเป็นความล้มเหลวของระบบ
+            continue;
+          }
+
+          this.breaker.recordFailure();
+          return null;
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      }
+
+      return null;
+    } finally {
+      this.releaseAiSlot();
+    }
   }
 }

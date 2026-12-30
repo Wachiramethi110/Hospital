@@ -29,7 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch } from '@/helpers/backend-api';
-import type { AdminUser, DatabaseStats, RuntimeStatus } from '@/helpers/data-types';
+import type { AdminRole, AdminUser, DatabaseStats, RuntimeStatus } from '@/helpers/data-types';
 
 export type SystemSubTab = 'simulator' | 'admins' | 'settings';
 
@@ -167,7 +167,7 @@ export function SystemSimView({
     username: string;
     password: string;
     display_name: string;
-    role: 'admin' | 'staff';
+    role: AdminRole;
     is_active: boolean;
   }>({
     username: '',
@@ -345,15 +345,17 @@ export function SystemSimView({
       {/* SUB-TAB 1: LINE SIMULATOR */}
       {activeTab === 'simulator' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <div className="flex flex-col overflow-hidden rounded-3xl border border-zinc-200/90 bg-white shadow-sm lg:col-span-5 dark:border-white/[0.1] dark:bg-[#111216]">
-            <div className="flex items-center justify-between bg-[#1b2432] px-5 py-3.5 text-white">
+          <div className="flex flex-col overflow-hidden rounded-2xl border border-zinc-200/90 bg-white lg:col-span-5 dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="flex items-center justify-between border-b border-zinc-200/80 bg-zinc-50 px-5 py-3.5 dark:border-zinc-800 dark:bg-zinc-900">
               <div className="flex items-center gap-3">
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-teal-500 text-xs font-bold text-zinc-950">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-teal-600 text-xs font-semibold text-white">
                   รพ
                 </span>
                 <div>
-                  <div className="text-sm font-semibold">รพ.กาฬสินธุ์ (จำลอง LINE)</div>
-                  <div className="tabular-nums text-xs text-emerald-300">
+                  <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                    รพ.กาฬสินธุ์ (จำลองแชท)
+                  </div>
+                  <div className="tabular-nums text-xs text-zinc-500 dark:text-zinc-400">
                     {simTime ? `จำลองเวลา ${simTime.replace('T', ' ')}` : 'เวลาจริง (ประเทศไทย)'}
                   </div>
                 </div>
@@ -369,7 +371,7 @@ export function SystemSimView({
                     },
                   ])
                 }
-                className="rounded-lg bg-white/10 px-3 py-1 text-xs hover:bg-white/20"
+                className="rounded-lg border border-zinc-200 bg-white px-3 py-1 text-xs font-medium text-zinc-600 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
               >
                 ล้างแชท
               </button>
@@ -377,7 +379,7 @@ export function SystemSimView({
 
             <div
               ref={chatScrollRef}
-              className="h-[380px] space-y-3 overflow-y-auto bg-[#8cabd9]/25 p-4 dark:bg-[#0c0d12]"
+              className="h-[380px] space-y-3 overflow-y-auto bg-zinc-50/80 p-4 dark:bg-zinc-950"
             >
               {chatItems.map((item) => {
                 const isUser = item.sender === 'user';
@@ -387,16 +389,16 @@ export function SystemSimView({
                     className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                   >
                     <div
-                      className={`max-w-[86%] rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap shadow-2xs ${
+                      className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
                         isUser
-                          ? 'rounded-br-xs bg-[#7ad957] font-medium text-zinc-950'
-                          : 'rounded-bl-xs border border-zinc-200/70 bg-white text-zinc-900 dark:border-white/[0.09] dark:bg-[#191b23] dark:text-zinc-100'
+                          ? 'rounded-br-sm bg-emerald-100/90 text-zinc-900 dark:bg-emerald-900/40 dark:text-zinc-100'
+                          : 'rounded-bl-sm border border-zinc-200 bg-white text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100'
                       }`}
                     >
                       {item.text}
                     </div>
                     {item.meta && (
-                      <span className="tabular-nums mt-1 px-1 text-xs text-zinc-500">
+                      <span className="tabular-nums mt-1 px-1 text-xs text-zinc-400">
                         {item.meta}
                       </span>
                     )}
@@ -418,7 +420,7 @@ export function SystemSimView({
                         displayLabel: qr.label,
                       })
                     }
-                    className="pressable shrink-0 rounded-full border border-teal-500/35 bg-white px-3 py-1 text-xs font-medium text-teal-700 hover:bg-teal-50 dark:bg-zinc-900 dark:text-teal-300"
+                    className="transition active:scale-[0.98] disabled:active:scale-100 shrink-0 rounded-full border border-teal-500/35 bg-white px-3 py-1 text-xs font-medium text-teal-700 hover:bg-teal-50 dark:bg-zinc-900 dark:text-teal-300"
                   >
                     {qr.label}
                   </button>
@@ -448,7 +450,7 @@ export function SystemSimView({
                           displayLabel: tile.display,
                         })
                       }
-                      className="pressable flex items-center justify-center bg-white px-2.5 py-3.5 text-center text-xs font-semibold text-zinc-800 hover:bg-teal-50/70 dark:bg-[#111216] dark:text-zinc-100 dark:hover:bg-white/[0.05]"
+                      className="transition active:scale-[0.98] disabled:active:scale-100 flex items-center justify-center bg-white px-2.5 py-3.5 text-center text-xs font-semibold text-zinc-800 hover:bg-teal-50/70 dark:bg-[#111216] dark:text-zinc-100 dark:hover:bg-white/[0.05]"
                     >
                       {tile.title}
                     </button>
@@ -477,7 +479,7 @@ export function SystemSimView({
               <button
                 type="submit"
                 disabled={!simInput.trim() || simLoading}
-                className="pressable inline-flex h-10 w-10 items-center justify-center rounded-xl bg-teal-600 text-white hover:bg-teal-500 disabled:opacity-40 dark:bg-teal-500 dark:text-zinc-950"
+                className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-teal-600 text-white hover:bg-teal-500 disabled:opacity-40 dark:bg-teal-500 dark:text-zinc-950"
               >
                 <Send className="h-4 w-4" />
               </button>
@@ -507,7 +509,7 @@ export function SystemSimView({
                     key={p.label}
                     type="button"
                     onClick={() => setSimTime(p.value)}
-                    className={`pressable rounded-xl px-3.5 py-2 text-sm font-medium transition-colors ${
+                    className={`transition active:scale-[0.98] disabled:active:scale-100 rounded-xl px-3.5 py-2 text-sm font-medium transition-colors ${
                       simTime === p.value
                         ? 'bg-teal-600 text-white dark:bg-teal-500 dark:text-zinc-950'
                         : 'border border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100 dark:border-white/[0.09] dark:bg-white/[0.04] dark:text-zinc-200'
@@ -528,7 +530,7 @@ export function SystemSimView({
                       key={q}
                       type="button"
                       onClick={() => void runSimulation({ message: q })}
-                      className="pressable rounded-full border border-zinc-200 px-3.5 py-1.5 text-sm text-zinc-700 hover:border-teal-500/50 hover:text-teal-600 dark:border-white/10 dark:text-zinc-200 dark:hover:text-teal-300"
+                      className="transition active:scale-[0.98] disabled:active:scale-100 rounded-full border border-zinc-200 px-3.5 py-1.5 text-sm text-zinc-700 hover:border-teal-500/50 hover:text-teal-600 dark:border-white/10 dark:text-zinc-200 dark:hover:text-teal-300"
                     >
                       &ldquo;{q}&rdquo;
                     </button>
@@ -552,7 +554,7 @@ export function SystemSimView({
                     className="inline-flex items-center gap-1.5 text-sm font-medium text-teal-600 hover:underline dark:text-teal-400"
                   >
                     <Code2 className="h-4 w-4" />
-                    {showRawJson ? 'ซ่อน Flex JSON' : 'ดู LINE Flex JSON'}
+                    {showRawJson ? 'ซ่อน LINE JSON' : 'ดู LINE JSON'}
                   </button>
                 )}
               </div>
@@ -624,7 +626,7 @@ export function SystemSimView({
               <button
                 type="button"
                 onClick={() => void loadAdminsAndDbStats()}
-                className="pressable inline-flex h-10 items-center gap-1.5 rounded-xl border border-zinc-200 px-3.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-white/10 dark:text-zinc-200 dark:hover:bg-white/[0.06]"
+                className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-10 items-center gap-1.5 rounded-xl border border-zinc-200 px-3.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-white/10 dark:text-zinc-200 dark:hover:bg-white/[0.06]"
               >
                 <RefreshCw className="h-4 w-4" />
                 ซิงก์จาก DB
@@ -641,7 +643,7 @@ export function SystemSimView({
                   });
                   setAdminModalOpen(true);
                 }}
-                className="pressable inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-sm font-semibold text-white hover:bg-teal-500 dark:bg-teal-500 dark:text-zinc-950"
+                className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-sm font-semibold text-white hover:bg-teal-500 dark:bg-teal-500 dark:text-zinc-950"
               >
                 <Plus className="h-4 w-4" />
                 เพิ่มบัญชีผู้ใช้
@@ -676,12 +678,18 @@ export function SystemSimView({
                       <td className="px-5 py-4">
                         <span
                           className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
-                            u.role === 'admin'
-                              ? 'bg-teal-500/12 text-teal-700 dark:text-teal-300'
-                              : 'bg-zinc-100 text-zinc-600 dark:bg-white/[0.08] dark:text-zinc-300'
+                            u.role === 'superadmin'
+                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              : u.role === 'admin'
+                                ? 'bg-teal-500/12 text-teal-700 dark:text-teal-300'
+                                : 'bg-zinc-100 text-zinc-600 dark:bg-white/[0.08] dark:text-zinc-300'
                           }`}
                         >
-                          {u.role === 'admin' ? 'ผู้ดูแลระบบ (Admin)' : 'เจ้าหน้าที่ (Staff)'}
+                          {u.role === 'superadmin'
+                            ? 'Superadmin (คุมระบบทั้งหมด)'
+                            : u.role === 'admin'
+                              ? 'แอดมิน (พนักงาน)'
+                              : 'เจ้าหน้าที่ (Staff)'}
                         </span>
                       </td>
                       <td className="px-5 py-4">
@@ -725,7 +733,7 @@ export function SystemSimView({
                               });
                               setAdminModalOpen(true);
                             }}
-                            className="pressable inline-flex h-8.5 items-center gap-1.5 rounded-xl border border-zinc-200 px-3 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 dark:border-white/10 dark:text-zinc-200 dark:hover:bg-white/[0.06]"
+                            className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-8.5 items-center gap-1.5 rounded-xl border border-zinc-200 px-3 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 dark:border-white/10 dark:text-zinc-200 dark:hover:bg-white/[0.06]"
                           >
                             <Edit3 className="h-3.5 w-3.5" />
                             เปลี่ยนรหัส / แก้ไข
@@ -742,7 +750,7 @@ export function SystemSimView({
                                 onToast(err instanceof Error ? err.message : 'ลบบัญชีไม่สำเร็จ');
                               }
                             }}
-                            className="pressable inline-flex h-8.5 w-8.5 items-center justify-center rounded-xl text-zinc-400 hover:bg-rose-500/10 hover:text-rose-500"
+                            className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-8.5 w-8.5 items-center justify-center rounded-xl text-zinc-400 hover:bg-rose-500/10 hover:text-rose-500"
                             title="ลบบัญชีผู้ใช้"
                           >
                             <Trash2 className="h-4 w-4" />
@@ -793,7 +801,7 @@ export function SystemSimView({
                       navigator.clipboard?.writeText(runtimeStatus.webhookUrl!);
                       onToast('คัดลอก Webhook URL แล้ว');
                     }}
-                    className="pressable inline-flex h-10 items-center gap-2 rounded-xl border border-zinc-200 px-4 text-sm font-medium hover:bg-zinc-50 dark:border-white/10 dark:hover:bg-white/[0.06]"
+                    className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-10 items-center gap-2 rounded-xl border border-zinc-200 px-4 text-sm font-medium hover:bg-zinc-50 dark:border-white/10 dark:hover:bg-white/[0.06]"
                   >
                     <Copy className="h-4 w-4" />
                     คัดลอก URL
@@ -810,7 +818,7 @@ export function SystemSimView({
                       setSyncingWebhook(false);
                     }
                   }}
-                  className="pressable inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-sm font-semibold text-white hover:bg-teal-500 disabled:opacity-50 dark:bg-teal-500 dark:text-zinc-950"
+                  className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-sm font-semibold text-white hover:bg-teal-500 disabled:opacity-50 dark:bg-teal-500 dark:text-zinc-950"
                 >
                   <RefreshCw className={`h-4 w-4 ${syncingWebhook ? 'animate-spin' : ''}`} />
                   ซิงค์ LINE Webhook
@@ -915,13 +923,81 @@ export function SystemSimView({
                     className="h-10 w-full rounded-xl border border-zinc-200 bg-transparent px-3.5 outline-none focus:border-teal-500 dark:border-white/10 dark:bg-[#161821]"
                   />
                 </div>
+
+                {/* ตั้งเวลาทำการเจ้าหน้าที่แชทสด (#livechat After-Hours Control สำหรับ Superadmin) */}
+                <div className="mt-2 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-4 sm:col-span-2 dark:border-white/[0.08] dark:bg-white/[0.025]">
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                        เวลาทำการเจ้าหน้าที่แชทสด (Live Chat)
+                      </div>
+                      <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                        นอกเวลาราชการ บอทจะแจ้งเวลาทำการและเบอร์ ER/SMC แทนการปล่อยให้ผู้ป่วยรอเก้อ
+                      </div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-zinc-500">
+                        โหมดรับแชทสด
+                      </label>
+                      <select
+                        value={settings.live_chat_mode || 'auto'}
+                        onChange={(e) => setSettings({ ...settings, live_chat_mode: e.target.value })}
+                        className="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none focus:border-teal-500 dark:border-white/10 dark:bg-[#161821]"
+                      >
+                        <option value="auto">อัตโนมัติตามเวลาราชการ</option>
+                        <option value="online">เปิดรับแชทสดตลอด (ออนไลน์)</option>
+                        <option value="offline">พักรับแชทสดชั่วคราว (ออฟไลน์)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-zinc-500">
+                        เวลาเริ่มรับแชท
+                      </label>
+                      <input
+                        type="time"
+                        value={settings.live_chat_start || '08:00'}
+                        onChange={(e) =>
+                          setSettings({ ...settings, live_chat_start: e.target.value })
+                        }
+                        className="tabular-nums h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 outline-none focus:border-teal-500 dark:border-white/10 dark:bg-[#161821]"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-zinc-500">
+                        เวลาสิ้นสุดรับแชท
+                      </label>
+                      <input
+                        type="time"
+                        value={settings.live_chat_end || '16:00'}
+                        onChange={(e) => setSettings({ ...settings, live_chat_end: e.target.value })}
+                        className="tabular-nums h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 outline-none focus:border-teal-500 dark:border-white/10 dark:bg-[#161821]"
+                      />
+                    </div>
+                  </div>
+                  <label className="mt-3 inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-zinc-600 dark:text-zinc-300">
+                    <input
+                      type="checkbox"
+                      checked={(settings.live_chat_weekdays_only ?? '1') !== '0'}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          live_chat_weekdays_only: e.target.checked ? '1' : '0',
+                        })
+                      }
+                      className="h-4 w-4 accent-teal-500"
+                    />
+                    <span>เปิดรับแชทเฉพาะวันจันทร์–ศุกร์ (เว้นวันหยุดราชการ)</span>
+                  </label>
+                </div>
               </div>
 
               <div className="flex justify-end pt-2">
                 <button
                   type="submit"
                   disabled={savingSettings}
-                  className="pressable h-11 rounded-xl bg-teal-600 px-6 text-sm font-semibold text-white hover:bg-teal-500 disabled:opacity-50 dark:bg-teal-500 dark:text-zinc-950"
+                  className="transition active:scale-[0.98] disabled:active:scale-100 h-11 rounded-xl bg-teal-600 px-6 text-sm font-semibold text-white hover:bg-teal-500 disabled:opacity-50 dark:bg-teal-500 dark:text-zinc-950"
                 >
                   {savingSettings ? 'กำลังบันทึก...' : 'บันทึกข้อมูลโรงพยาบาล'}
                 </button>
@@ -997,7 +1073,7 @@ export function SystemSimView({
                         setOptimizingDb(false);
                       }
                     }}
-                    className="pressable flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-500/15 text-sm font-semibold text-teal-700 hover:bg-teal-500/25 disabled:opacity-50 dark:text-teal-300"
+                    className="transition active:scale-[0.98] disabled:active:scale-100 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-500/15 text-sm font-semibold text-teal-700 hover:bg-teal-500/25 disabled:opacity-50 dark:text-teal-300"
                   >
                     <RefreshCw className={`h-4 w-4 ${optimizingDb ? 'animate-spin' : ''}`} />
                     {optimizingDb ? 'กำลังจัดระเบียบ...' : 'จัดระเบียบ & Optimize ฐานข้อมูล'}
@@ -1008,7 +1084,7 @@ export function SystemSimView({
                     onClick={() => {
                       window.location.href = '/admin/api/backup';
                     }}
-                    className="pressable flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 text-sm font-semibold text-zinc-800 hover:bg-zinc-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-100 dark:hover:bg-white/[0.08]"
+                    className="transition active:scale-[0.98] disabled:active:scale-100 flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 text-sm font-semibold text-zinc-800 hover:bg-zinc-100 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-100 dark:hover:bg-white/[0.08]"
                   >
                     <Download className="h-4 w-4 text-teal-500" />
                     ดาวน์โหลดไฟล์สำรอง (.json)
@@ -1024,7 +1100,7 @@ export function SystemSimView({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="pressable flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-300 text-sm font-medium text-zinc-600 hover:border-teal-500 hover:text-teal-600 dark:border-white/15 dark:text-zinc-300"
+                    className="transition active:scale-[0.98] disabled:active:scale-100 flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-300 text-sm font-medium text-zinc-600 hover:border-teal-500 hover:text-teal-600 dark:border-white/15 dark:text-zinc-300"
                   >
                     <Upload className="h-4 w-4" />
                     อัปโหลดไฟล์ .json กู้คืนข้อมูล
@@ -1048,7 +1124,7 @@ export function SystemSimView({
           onClick={() => setAdminModalOpen(false)}
         >
           <div
-            className="modal-animate w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/[0.1] dark:bg-[#14151b]"
+            className="animate-pop w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/[0.1] dark:bg-[#14151b]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-5 flex items-center justify-between">
@@ -1153,11 +1229,12 @@ export function SystemSimView({
                   <select
                     value={adminDraft.role}
                     onChange={(e) =>
-                      setAdminDraft({ ...adminDraft, role: e.target.value as 'admin' | 'staff' })
+                      setAdminDraft({ ...adminDraft, role: e.target.value as AdminRole })
                     }
                     className="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 outline-none focus:border-teal-500 dark:border-white/10 dark:bg-[#161821]"
                   >
-                    <option value="admin">ผู้ดูแลระบบ (Admin)</option>
+                    <option value="superadmin">Superadmin (คุมระบบ & ตั้งค่าทั้งหมด)</option>
+                    <option value="admin">แอดมิน (พนักงานใช้งานทั่วไป)</option>
                     <option value="staff">เจ้าหน้าที่ (Staff)</option>
                   </select>
                 </div>
@@ -1178,14 +1255,14 @@ export function SystemSimView({
                   <button
                     type="button"
                     onClick={() => setAdminModalOpen(false)}
-                    className="pressable h-10 rounded-xl border border-zinc-200 px-4 font-medium dark:border-white/10"
+                    className="transition active:scale-[0.98] disabled:active:scale-100 h-10 rounded-xl border border-zinc-200 px-4 font-medium dark:border-white/10"
                   >
                     ยกเลิก
                   </button>
                   <button
                     type="submit"
                     disabled={savingAdmin}
-                    className="pressable h-10 rounded-xl bg-teal-600 px-5 font-semibold text-white hover:bg-teal-500 disabled:opacity-50 dark:bg-teal-500 dark:text-zinc-950"
+                    className="transition active:scale-[0.98] disabled:active:scale-100 h-10 rounded-xl bg-teal-600 px-5 font-semibold text-white hover:bg-teal-500 disabled:opacity-50 dark:bg-teal-500 dark:text-zinc-950"
                   >
                     {savingAdmin ? 'กำลังบันทึก...' : 'บันทึกบัญชี'}
                   </button>

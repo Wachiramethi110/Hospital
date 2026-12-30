@@ -6,11 +6,14 @@
 
 import type { SqliteClient } from '../sqlite-connection.js';
 import type {
+  ChatDepartmentTag,
   ChatMessageRecord,
   ChatMessageSender,
+  ChatPriority,
   ChatSessionMode,
   ChatSessionRecord,
 } from '../database-types.js';
+import { liveChatBus } from '../../line-messaging/live-chat-events.js';
 
 interface RawSessionRow {
   user_id: string;
@@ -18,6 +21,10 @@ interface RawSessionRow {
   picture_url: string;
   mode: string;
   reason: string;
+  department_tag?: string;
+  priority?: string;
+  assigned_to?: string;
+  assigned_at?: string | null;
   requested_at: string | null;
   expires_at: string | null;
   unread_count: number;
@@ -34,13 +41,29 @@ interface RawMessageRow {
   created_at: string;
 }
 
+const VALID_DEPT_TAGS = new Set<ChatDepartmentTag>([
+  'นัดหมาย',
+  'ห้องบัตร',
+  'สิทธิ/ใบส่งตัว',
+  'ห้องยา/แล็บ',
+  'ทันตกรรม',
+  'ฝากครรภ์/เด็ก',
+  'อาการป่วย/คัดกรอง',
+  'ทั่วไป',
+]);
+
 function mapSession(row: RawSessionRow): ChatSessionRecord {
+  const tag = (row.department_tag || 'ทั่วไป') as ChatDepartmentTag;
   return {
     user_id: row.user_id,
     display_name: row.display_name,
     picture_url: row.picture_url,
     mode: row.mode === 'HUMAN' ? 'HUMAN' : 'BOT',
     reason: row.reason,
+    department_tag: VALID_DEPT_TAGS.has(tag) ? tag : 'ทั่วไป',
+    priority: row.priority === 'urgent' ? 'urgent' : 'normal',
+    assigned_to: row.assigned_to || '',
+    assigned_at: row.assigned_at ?? null,
     requested_at: row.requested_at,
     expires_at: row.expires_at,
     unread_count: row.unread_count,
@@ -131,11 +154,58 @@ export class HandoverRepository {
           requested_at = COALESCE(?, requested_at),
           expires_at = ?,
           unread_count = CASE WHEN ? = 'BOT' THEN 0 ELSE unread_count END,
+          assigned_to = CASE WHEN ? = 'BOT' THEN '' ELSE assigned_to END,
+          assigned_at = CASE WHEN ? = 'BOT' THEN NULL ELSE assigned_at END,
+          priority = CASE WHEN ? = 'BOT' THEN 'normal' ELSE priority END,
           updated_at = ?
          WHERE user_id = ?`,
       )
-      .run(mode, reason, requestedIso, expiresIso, mode, nowIso, userId);
+      .run(mode, reason, requestedIso, expiresIso, mode, mode, mode, mode, nowIso, userId);
 
+    liveChatBus.emitUpdate({ type: 'mode', userId });
+    return this.getSessionRaw(userId)!;
+  }
+
+  /** อัปเดตแท็กแผนกและระดับความเร่งด่วน (normal / urgent) ของห้องแชท */
+  public updateRoomMeta(
+    userId: string,
+    input: { department_tag?: ChatDepartmentTag; priority?: ChatPriority },
+  ): ChatSessionRecord {
+    this.ensureSession(userId);
+    const current = this.getSessionRaw(userId)!;
+    const nextTag = input.department_tag ?? current.department_tag;
+    const nextPriority = input.priority ?? current.priority;
+    const nowIso = new Date().toISOString();
+
+    this.client.db
+      .prepare(
+        `UPDATE patient_chat_rooms
+         SET department_tag = ?, priority = ?, updated_at = ?
+         WHERE user_id = ?`,
+      )
+      .run(nextTag, nextPriority, nowIso, userId);
+
+    if (userId !== 'admin-simulator') {
+      liveChatBus.emitUpdate({ type: 'mode', userId });
+    }
+    return this.getSessionRaw(userId)!;
+  }
+
+  /** กำหนดผู้รับผิดชอบเคส (Assign / Take Over / ปล่อยเคส) ป้องกันแอดมินตอบชนกัน */
+  public assignSession(userId: string, staffUsername: string | null): ChatSessionRecord {
+    this.ensureSession(userId);
+    const nowIso = new Date().toISOString();
+    const cleanStaff = (staffUsername || '').trim();
+
+    this.client.db
+      .prepare(
+        `UPDATE patient_chat_rooms
+         SET assigned_to = ?, assigned_at = ?, updated_at = ?
+         WHERE user_id = ?`,
+      )
+      .run(cleanStaff, cleanStaff ? nowIso : null, nowIso, userId);
+
+    liveChatBus.emitUpdate({ type: 'mode', userId });
     return this.getSessionRaw(userId)!;
   }
 
@@ -163,6 +233,7 @@ export class HandoverRepository {
          WHERE user_id = ?`,
       )
       .run(displayName, displayName, pictureUrl, pictureUrl, nowIso, userId);
+    liveChatBus.emitUpdate({ type: 'profile', userId });
   }
 
   public appendMessage(
@@ -214,6 +285,9 @@ export class HandoverRepository {
     const row = this.client.db
       .prepare('SELECT * FROM patient_chat_messages WHERE id = ?')
       .get(Number(res.lastInsertRowid)) as unknown as RawMessageRow;
+    if (userId !== 'admin-simulator') {
+      liveChatBus.emitUpdate({ type: 'message', userId, sender });
+    }
     return mapMessage(row);
   }
 
@@ -221,10 +295,11 @@ export class HandoverRepository {
     this.client.db
       .prepare('UPDATE patient_chat_rooms SET unread_count = 0 WHERE user_id = ?')
       .run(userId);
+    liveChatBus.emitUpdate({ type: 'read', userId });
   }
 
-  public listSessions(limit = 50, nowMs = Date.now()): ChatSessionRecord[] {
-    // Auto-expire any stale HUMAN sessions first
+  public listSessions(limit = 200, nowMs = Date.now()): ChatSessionRecord[] {
+    // ปลดล็อกห้องที่พนักงานเปิดค้างเกินเวลาคืนให้บอทดูแลอัตโนมัติ
     const nowIso = new Date(nowMs).toISOString();
     this.client.db
       .prepare(
@@ -233,17 +308,42 @@ export class HandoverRepository {
       )
       .run(nowIso, nowIso);
 
+    // จัดลำดับความสำคัญ: ด่วน (urgent) -> รอพนักงาน (HUMAN) -> ข้อความยังไม่อ่าน -> ล่าสุด
     const rows = this.client.db
       .prepare(
         `SELECT * FROM patient_chat_rooms
          WHERE user_id != 'admin-simulator'
          ORDER BY
-           CASE WHEN mode = 'HUMAN' THEN 0 ELSE 1 END ASC,
+           CASE WHEN priority = 'urgent' THEN 0 WHEN mode = 'HUMAN' THEN 1 WHEN unread_count > 0 THEN 2 ELSE 3 END ASC,
            last_message_at DESC
          LIMIT ?`,
       )
       .all(limit) as unknown as RawSessionRow[];
     return rows.map(mapSession);
+  }
+
+  /** คืนห้องแชทที่อยู่ในโหมดพนักงานทั้งหมดกลับสู่โหมดบอทอัตโนมัติในครั้งเดียว (ใช้ช่วงคนทักหนาแน่น) */
+  public returnAllHumanToBot(nowMs = Date.now()): number {
+    const nowIso = new Date(nowMs).toISOString();
+    const res = this.client.db
+      .prepare(
+        `UPDATE patient_chat_rooms
+         SET mode = 'BOT',
+             reason = 'คืนโหมดบอทอัตโนมัติทั้งหมด',
+             assigned_to = '',
+             assigned_at = NULL,
+             priority = 'normal',
+             expires_at = NULL,
+             unread_count = 0,
+             updated_at = ?
+         WHERE mode = 'HUMAN' AND user_id != 'admin-simulator'`,
+      )
+      .run(nowIso);
+    const changed = Number(res.changes || 0);
+    if (changed > 0) {
+      liveChatBus.emitUpdate({ type: 'mode', userId: '*' });
+    }
+    return changed;
   }
 
   public listMessages(userId: string, limit = 80): ChatMessageRecord[] {

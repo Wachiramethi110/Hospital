@@ -58,7 +58,12 @@ export class PostgresAdminsSync {
           username: String(r.username),
           password: String(r.password),
           display_name: String(r.display_name || r.username),
-          role: r.role === 'staff' ? 'staff' : 'admin',
+          role:
+            r.role === 'superadmin'
+              ? 'superadmin'
+              : r.role === 'staff'
+                ? 'staff'
+                : 'admin',
           is_active: Boolean(r.is_active),
           last_login_at: r.last_login_at
             ? r.last_login_at instanceof Date
@@ -93,6 +98,11 @@ export class PostgresAdminsSync {
 
     try {
       await client.query('BEGIN');
+      // อัปเกรด CHECK constraint ให้รองรับสิทธิ์ superadmin อัตโนมัติ (กรณีตารางเดิมสร้างไว้ก่อนเพิ่ม superadmin)
+      await client.query('ALTER TABLE admins DROP CONSTRAINT IF EXISTS admins_role_check');
+      await client.query(
+        "ALTER TABLE admins ADD CONSTRAINT admins_role_check CHECK (role IN ('superadmin', 'admin', 'staff'))",
+      );
       await client.query('TRUNCATE TABLE admins RESTART IDENTITY');
       for (const r of rows) {
         await client.query(

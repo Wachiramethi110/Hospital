@@ -25,6 +25,7 @@ interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
   onNavigate: (ws: WorkspaceId, sub?: string) => void;
+  isSuperadmin?: boolean;
   clinics: Clinic[];
   sessions: ChatSession[];
   onSelectChatUser: (userId: string) => void;
@@ -46,6 +47,7 @@ export function CommandPalette({
   open,
   onClose,
   onNavigate,
+  isSuperadmin = false,
   clinics,
   sessions,
   onSelectChatUser,
@@ -107,35 +109,39 @@ export function CommandPalette({
         icon: <BookOpen className="h-4.5 w-4.5" />,
         action: () => onNavigate('knowledge'),
       },
-      {
-        id: 'nav-sim',
-        group: 'เมนูหลัก',
-        title: 'ทดสอบแชท LINE & ตั้งค่าระบบ',
-        icon: <Settings className="h-4.5 w-4.5" />,
-        action: () => onNavigate('system'),
-      },
-      {
-        id: 'act-sync',
-        group: 'คำสั่งด่วน',
-        title: 'ซิงค์ LINE Webhook เดี๋ยวนี้',
-        icon: <RefreshCw className="h-4.5 w-4.5 text-teal-500" />,
-        action: () => onSyncWebhook(),
-      },
+      ...(isSuperadmin
+        ? [
+            {
+              id: 'nav-sim',
+              group: 'เมนูหลัก (Superadmin)',
+              title: 'ทดสอบแชท LINE & ตั้งค่าระบบ',
+              icon: <Settings className="h-4.5 w-4.5" />,
+              action: () => onNavigate('system'),
+            },
+            {
+              id: 'act-sync',
+              group: 'คำสั่งด่วน (Superadmin)',
+              title: 'ซิงค์ LINE Webhook เดี๋ยวนี้',
+              icon: <RefreshCw className="h-4.5 w-4.5 text-teal-500" />,
+              action: () => onSyncWebhook(),
+            },
+            {
+              id: 'act-backup',
+              group: 'คำสั่งด่วน (Superadmin)',
+              title: 'ดาวน์โหลดไฟล์สำรองข้อมูล (.json)',
+              icon: <Download className="h-4.5 w-4.5" />,
+              action: () => {
+                window.location.href = '/admin/api/backup';
+              },
+            },
+          ]
+        : []),
       {
         id: 'act-theme',
         group: 'คำสั่งด่วน',
         title: isDark ? 'สลับเป็นโหมดสว่าง' : 'สลับเป็นโหมดมืด',
         icon: isDark ? <Sun className="h-4.5 w-4.5" /> : <Moon className="h-4.5 w-4.5" />,
         action: () => onToggleTheme(),
-      },
-      {
-        id: 'act-backup',
-        group: 'คำสั่งด่วน',
-        title: 'ดาวน์โหลดไฟล์สำรองข้อมูล (.json)',
-        icon: <Download className="h-4.5 w-4.5" />,
-        action: () => {
-          window.location.href = '/admin/api/backup';
-        },
       },
     ];
 
@@ -173,7 +179,7 @@ export function CommandPalette({
         (i.subtitle && i.subtitle.toLowerCase().includes(q)) ||
         i.group.toLowerCase().includes(q),
     );
-  }, [clinics, sessions, isDark, query, onNavigate, onSelectChatUser, onSyncWebhook, onToggleTheme]);
+  }, [clinics, sessions, isDark, isSuperadmin, query, onNavigate, onSelectChatUser, onSyncWebhook, onToggleTheme]);
 
   useEffect(() => {
     setSelectedIdx(0);

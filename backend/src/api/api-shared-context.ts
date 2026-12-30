@@ -9,6 +9,7 @@ import type { PostgresAdminsSync } from '../database/postgres-admins-sync.js';
 import type { AiResponder } from '../chatbot/ai-assistant/gemini-ai-helper.js';
 import type { HybridBotEngine } from '../chatbot/chatbot-main-brain.js';
 import type { LineReplySender } from '../line-messaging/line-api-sender.js';
+import type { WebhookConcurrencyPool } from '../line-messaging/webhook-concurrency-pool.js';
 
 export interface ApiContext {
   env: AppEnv;
@@ -17,4 +18,5 @@ export interface ApiContext {
   engine: HybridBotEngine;
   ai: AiResponder;
   lineClient: LineReplySender;
+  webhookPool: WebhookConcurrencyPool;
 }

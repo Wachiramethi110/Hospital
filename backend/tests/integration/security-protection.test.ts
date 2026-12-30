@@ -28,9 +28,9 @@ describe('Security Hardening & Edge-Case Bug Fixes', () => {
       verifySignature: (raw, sig) =>
         crypto.createHmac('sha256', SECRET).update(raw).digest('base64') === sig,
       replyMessage: async (_token, messages) => {
-        if (failFlexOnce && messages[0]?.type === 'flex') {
+        if (failFlexOnce) {
           failFlexOnce = false;
-          throw new Error('Simulated LINE 400 Flex error');
+          throw new Error('Simulated LINE 400 message error');
         }
         sentReplies.push(messages);
       },
@@ -43,6 +43,8 @@ describe('Security Hardening & Edge-Case Bug Fixes', () => {
       DB_PATH: ':memory:',
       LINE_CHANNEL_SECRET: SECRET,
       LINE_CHANNEL_ACCESS_TOKEN: 'dummy',
+      SUPERADMIN_USERNAME: 'Superadmin',
+      SUPERADMIN_PASSWORD: 'strong-super-password-999',
       ADMIN_USERNAME: 'Admin',
       ADMIN_PASSWORD: 'strong-password-999',
       SESSION_SECRET: '0123456789abcdef0123456789abcdef',
@@ -59,7 +61,7 @@ describe('Security Hardening & Edge-Case Bug Fixes', () => {
     const loginRes = await built.app.inject({
       method: 'POST',
       url: '/admin/api/login',
-      payload: { username: 'Admin', password: 'strong-password-999' },
+      payload: { username: 'Superadmin', password: 'strong-super-password-999' },
     });
     expect(loginRes.statusCode).toBe(200);
     const ch = loginRes.headers['set-cookie'];
@@ -199,7 +201,7 @@ describe('Security Hardening & Edge-Case Bug Fixes', () => {
     expect(built.db.handover.getSession(uid)?.unread_count).toBe(0);
   });
 
-  it('truncates long Flex button labels safely and falls back to text if Flex send fails', async () => {
+  it('truncates long button labels safely and falls back to minimal plain text if initial reply fails', async () => {
     expect(safeBtnLabel('📞 โทร รพ.กาฬสินธุ์ (043-810299 / 043-811299 ต่อ 2812 ยาวมากๆ)').length).toBeLessThanOrEqual(40);
 
     failFlexOnce = true;

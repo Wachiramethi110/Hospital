@@ -8,7 +8,7 @@ import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { WebhookController } from '../controllers/line-webhook.controller.js';
 import type { ApiContext } from '../api-shared-context.js';
 
-export type WebhookRouteDeps = Pick<ApiContext, 'db' | 'engine' | 'lineClient'>;
+export type WebhookRouteDeps = Pick<ApiContext, 'env' | 'db' | 'engine' | 'lineClient' | 'webhookPool'>;
 
 export const webhookRoutesPlugin: FastifyPluginAsync<WebhookRouteDeps> = async (
   app: FastifyInstance,

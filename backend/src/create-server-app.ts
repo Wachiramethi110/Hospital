@@ -22,6 +22,7 @@ import { PostgresAdminsSync } from './database/postgres-admins-sync.js';
 import { GeminiGroundedService, type AiResponder } from './chatbot/ai-assistant/gemini-ai-helper.js';
 import { HybridBotEngine } from './chatbot/chatbot-main-brain.js';
 import { LineBotClient, type LineReplySender } from './line-messaging/line-api-sender.js';
+import { WebhookConcurrencyPool } from './line-messaging/webhook-concurrency-pool.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -41,19 +42,28 @@ export interface BuiltApp {
   engine: HybridBotEngine;
   ai: AiResponder;
   lineClient: LineReplySender;
+  webhookPool: WebhookConcurrencyPool;
   closeAll: () => Promise<void>;
 }
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp> {
-  // 1. โหลดการตั้งค่า เชื่อมต่อฐานข้อมูลหลัก และเตรียมตารางบัญชีผู้ดูแล (admins)
+  // 1. โหลดการตั้งค่า เชื่อมต่อฐานข้อมูลหลัก และเตรียมบัญชี Admin + Superadmin ในตาราง admins
   const env = options.env ?? loadEnv();
   const db = options.db ?? createDatabase(env.DB_PATH, true);
   db.admins.ensureDefaultAdmin(env.ADMIN_USERNAME, env.ADMIN_PASSWORD);
+  db.admins.ensureDefaultSuperadmin(env.SUPERADMIN_USERNAME, env.SUPERADMIN_PASSWORD);
 
   const pgAdminsSync = new PostgresAdminsSync({
     enabled: env.NODE_ENV !== 'test' && env.DB_PATH !== ':memory:',
   });
-  void pgAdminsSync.pullFromPostgresToSqlite(db.admins);
+  const pulledFromPg = await pgAdminsSync.pullFromPostgresToSqlite(db.admins);
+  const createdSuperAfterPull = db.admins.ensureDefaultSuperadmin(
+    env.SUPERADMIN_USERNAME,
+    env.SUPERADMIN_PASSWORD,
+  );
+  if (pulledFromPg && createdSuperAfterPull) {
+    await pgAdminsSync.pushAllFromSqliteToPostgres(db.admins);
+  }
 
   const lineClient =
     options.lineClient ??
@@ -72,7 +82,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     rateLimitPerMin: env.RATE_LIMIT_MAX_PER_MIN,
   });
 
-  // 2. สร้างอินสแตนซ์ Fastify พร้อมปกปิดข้อมูล Cookie/Token ใน Log
+  // คิวประมวลผลแชทขนานสูงสุด 32 ช่องทางพร้อมกัน (ล็อกลำดับเฉพาะผู้ใช้คนเดียวกัน)
+  const webhookPool = new WebhookConcurrencyPool({
+    maxConcurrency: 32,
+    maxQueueSize: 5000,
+  });
+
+  // 2. สร้างอินสแตนซ์ Fastify พร้อมปกปิดข้อมูล Cookie/Token ใน Log และปรับแต่ง Keep-Alive รองรับโหลดสูง
   const app = Fastify({
     logger:
       options.logger === false
@@ -83,6 +99,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
           },
     trustProxy: true,
     bodyLimit: 2 * 1024 * 1024,
+    keepAliveTimeout: 65_000,
   });
 
   await app.register(fastifyCookie);
@@ -101,7 +118,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   });
 
   // 4. ลงทะเบียน API Routes ทั้งหมด (Health + LINE Webhook + Admin REST API)
-  await registerAllApiRoutes(app, { env, db, pgAdminsSync, engine, ai, lineClient });
+  await registerAllApiRoutes(app, { env, db, pgAdminsSync, engine, ai, lineClient, webhookPool });
 
   // 5. เสิร์ฟหน้าเว็บ Next.js 15 Static Export จาก frontend/out (หรือ backend/dist/public/admin บน Docker)
   const frontendOutDir = path.resolve(process.cwd(), 'frontend', 'out');
@@ -163,6 +180,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
 
   const closeAll = async (): Promise<void> => {
     clearInterval(pruneTimer);
+    await webhookPool.drain(5000);
     await app.close();
     await pgAdminsSync.close();
     if (!options.db) {
@@ -170,5 +188,5 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     }
   };
 
-  return { app, env, db, engine, ai, lineClient, closeAll };
+  return { app, env, db, engine, ai, lineClient, webhookPool, closeAll };
 }

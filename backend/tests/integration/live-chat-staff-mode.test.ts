@@ -52,6 +52,8 @@ describe('Bot + Human Staff Handover Mode (Integration)', () => {
       lineClient: mockLine,
       logger: false,
     });
+    // เปิดสถานะเจ้าหน้าที่ออนไลน์ในเทสนี้เพื่อให้ทดสอบโหมด HUMAN ได้ทุกช่วงเวลา
+    built.db.settings.setMany({ live_chat_mode: 'online' });
 
     const loginRes = await built.app.inject({
       method: 'POST',
@@ -105,7 +107,7 @@ describe('Bot + Human Staff Handover Mode (Integration)', () => {
     const r3 = await sendLineText(uid, 'e3', 'ตอนนี้เจ็บหน้าอกหายใจไม่ออก');
     expect(r3.statusCode).toBe(200);
     expect(replied).toHaveLength(2);
-    expect((replied[1]?.messages[0] as { altText?: string }).altText).toContain('1669');
+    expect((replied[1]?.messages[0] as { text?: string }).text).toContain('1669');
 
     // 4. Staff inspects sessions & sends reply via Admin Live Chat API
     const sessionsRes = await built.app.inject({
@@ -163,6 +165,10 @@ describe('Bot + Human Staff Handover Mode (Integration)', () => {
     });
     expect(cardPushRes.statusCode).toBe(201);
     expect(cardPushRes.json().session.mode).toBe('BOT');
-    expect(pushed[pushed.length - 1]?.messages.some((m) => m.type === 'flex')).toBe(true);
+    expect(
+      pushed[pushed.length - 1]?.messages.some(
+        (m) => m.type === 'text' && (m as { text?: string }).text?.includes('ทันตกรรม'),
+      ),
+    ).toBe(true);
   });
 });

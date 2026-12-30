@@ -50,7 +50,7 @@ export function buildQuickReply(
         type: 'action',
         action: {
           type: 'postback',
-          label: '👍 ตอบตรงประเด็น',
+          label: 'ตอบตรงประเด็น',
           data: `action=feedback&logId=${feedbackLogId}&helpful=1`,
         },
       },
@@ -58,7 +58,7 @@ export function buildQuickReply(
         type: 'action',
         action: {
           type: 'postback',
-          label: '👎 ยังไม่ตรง',
+          label: 'ยังไม่ตรงคำถาม',
           data: `action=feedback&logId=${feedbackLogId}&helpful=0`,
         },
       },

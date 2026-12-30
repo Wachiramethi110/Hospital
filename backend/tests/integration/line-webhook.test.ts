@@ -84,7 +84,7 @@ describe('LINE Webhook Route (/webhook/line)', () => {
     expect(res.json()).toEqual({ ok: true, processed: 0 });
   });
 
-  it('replies with Flex Message and deduplicates repeated webhookEventId retries', async () => {
+  it('replies with plain text message and deduplicates repeated webhookEventId retries', async () => {
     const payloadObj = {
       events: [
         {
@@ -109,7 +109,7 @@ describe('LINE Webhook Route (/webhook/line)', () => {
     expect(res1.statusCode).toBe(200);
     expect(res1.json()).toEqual({ ok: true, processed: 1, deduplicated: 0 });
     expect(sentReplies).toHaveLength(1);
-    expect(sentReplies[0]?.messages[0]?.type).toBe('flex');
+    expect(sentReplies[0]?.messages[0]?.type).toBe('text');
 
     // Second delivery (LINE retry with identical webhookEventId) -> deduplicated!
     const res2 = await built.app.inject({
@@ -123,7 +123,7 @@ describe('LINE Webhook Route (/webhook/line)', () => {
     expect(sentReplies).toHaveLength(1); // still only 1 reply sent!
   });
 
-  it('sends Welcome Flex card on follow event', async () => {
+  it('sends calm plain text Welcome message on follow event', async () => {
     const body = JSON.stringify({
       events: [
         {
@@ -146,6 +146,6 @@ describe('LINE Webhook Route (/webhook/line)', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(sentReplies).toHaveLength(1);
-    expect(sentReplies[0]?.messages[0]?.type).toBe('flex');
+    expect(sentReplies[0]?.messages[0]?.type).toBe('text');
   });
 });

@@ -23,6 +23,10 @@ export type RoutedIntent =
   | { type: 'RESUME_BOT' }
   | { type: 'FAQ_BY_ID'; faqId: number }
   | { type: 'FEEDBACK'; logId: number; helpful: boolean }
+  | { type: 'TRIAGE_START'; symptomText?: string }
+  | { type: 'TRIAGE_GROUP'; value: string }
+  | { type: 'TRIAGE_DURATION'; value: string }
+  | { type: 'TRIAGE_CANCEL' }
   | { type: 'UNROUTED'; time: ParsedTimeQuery };
 
 const HOSPITAL_GENERIC_ALIASES = new Set(['โรงพยาบาล', 'รพ', 'หาหมอ', 'ตรวจโรค']);
@@ -62,7 +66,7 @@ const CLINICS_MENU_SIGNAL_REGEX =
   /^(?:ขอ)?(?:ดู)?(?:มีคลินิกอะไร|คลินิกทั้งหมด|รายชื่อคลินิก|ตารางคลินิก|มีแผนกอะไร|แผนกทั้งหมด|ดูแผนก)[!?\sบ้างครับค่ะคะหน่อย]*$/;
 
 const GREETING_REGEX =
-  /^(?:สวัสดี|หวัดดี|ดีครับ|ดีค่ะ|hi|hello|start|เริ่ม|เริ่มต้น|เมนู|เมนูหลัก|ขอเมนูหลัก|ขอเมนู|menu|ช่วยด้วย|ช่วยเหลือ|help)[!?\sครับค่ะคะหน่อยๆ]*$/i;
+  /^(?:สวัสดี|หวัดดี|ดีจ้า|ดรจ้า|ดีคับ|ดีครับ|ดีค่ะ|ทักครับ|ทักค่ะ|ทักจ้า|ฮัลโหล|สอบถามหน่อย|สอบถามครับ|สอบถามค่ะ|hi|hello|hey|start|เริ่ม|เริ่มต้น|เมนู|เมนูหลัก|ขอเมนูหลัก|ขอเมนู|menu|ช่วยด้วย|ช่วยเหลือ|help)[!?\sจ้าครับคับค่ะคะหน่อยๆ]*$/i;
 
 export function parsePostbackData(
   data: string,
@@ -90,6 +94,14 @@ export function parsePostbackData(
       return { type: 'RESUME_BOT' };
     case 'welcome':
       return { type: 'WELCOME' };
+    case 'triage_start':
+      return { type: 'TRIAGE_START', symptomText: params.get('symptom') ?? undefined };
+    case 'triage_group':
+      return { type: 'TRIAGE_GROUP', value: params.get('v') ?? '' };
+    case 'triage_duration':
+      return { type: 'TRIAGE_DURATION', value: params.get('v') ?? '' };
+    case 'triage_cancel':
+      return { type: 'TRIAGE_CANCEL' };
     case 'clinic': {
       const id = params.get('id') ?? '';
       const clinic = clinics.find((c) => c.id === id);

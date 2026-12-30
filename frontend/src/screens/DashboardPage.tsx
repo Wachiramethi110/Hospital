@@ -23,6 +23,7 @@ import type { ClinicStatusResult, OverviewResponse, WorkspaceId } from '@/helper
 
 interface OverviewViewProps {
   data: OverviewResponse | null;
+  isSuperadmin?: boolean;
   onRefresh: () => void;
   onVerifyAll: () => Promise<void>;
   onSyncWebhook: () => Promise<void>;
@@ -66,6 +67,7 @@ function StatusPill({ status, label }: { status: ClinicStatusResult['status']; l
 
 export function OverviewView({
   data,
+  isSuperadmin = false,
   onRefresh,
   onVerifyAll,
   onSyncWebhook,
@@ -128,7 +130,7 @@ export function OverviewView({
                 setVerifying(false);
               }
             }}
-            className="pressable inline-flex h-9 items-center gap-2 rounded-xl bg-amber-500 px-4 text-sm font-semibold text-zinc-950 hover:bg-amber-400 disabled:opacity-50"
+            className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-9 items-center gap-2 rounded-xl bg-amber-500 px-4 text-sm font-semibold text-zinc-950 hover:bg-amber-400 disabled:opacity-50"
           >
             <CheckCircle2 className="h-4 w-4" />
             {verifying ? 'กำลังยืนยัน...' : 'ยืนยันทั้งหมด'}
@@ -163,39 +165,41 @@ export function OverviewView({
         </div>
 
         <div className="flex items-center gap-2">
-          {rt?.webhookUrl && (
+          {isSuperadmin && rt?.webhookUrl && (
             <button
               type="button"
               onClick={() => {
                 navigator.clipboard?.writeText(rt.webhookUrl!);
                 onToast('คัดลอกลิงก์ Webhook แล้ว');
               }}
-              className="pressable inline-flex h-10 items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 text-sm font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/[0.09] dark:bg-white/[0.04] dark:text-zinc-200 dark:hover:bg-white/[0.08]"
+              className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-10 items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 text-sm font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/[0.09] dark:bg-white/[0.04] dark:text-zinc-200 dark:hover:bg-white/[0.08]"
             >
               <Copy className="h-4 w-4" />
               คัดลอก Webhook
             </button>
           )}
-          <button
-            type="button"
-            disabled={syncing}
-            onClick={async () => {
-              setSyncing(true);
-              try {
-                await onSyncWebhook();
-              } finally {
-                setSyncing(false);
-              }
-            }}
-            className="pressable inline-flex h-10 items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-white/[0.09] dark:bg-white/[0.05] dark:text-zinc-100 dark:hover:bg-white/[0.1]"
-          >
-            <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
-            ซิงค์ LINE
-          </button>
+          {isSuperadmin && (
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={async () => {
+                setSyncing(true);
+                try {
+                  await onSyncWebhook();
+                } finally {
+                  setSyncing(false);
+                }
+              }}
+              className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-10 items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3.5 text-sm font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-white/[0.09] dark:bg-white/[0.05] dark:text-zinc-100 dark:hover:bg-white/[0.1]"
+            >
+              <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+              ซิงค์ LINE
+            </button>
+          )}
           <button
             type="button"
             onClick={onRefresh}
-            className="pressable inline-flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 text-zinc-500 hover:text-zinc-900 dark:border-white/[0.09] dark:text-zinc-400 dark:hover:text-white"
+            className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 text-zinc-500 hover:text-zinc-900 dark:border-white/[0.09] dark:text-zinc-400 dark:hover:text-white"
             title="รีเฟรชข้อมูล"
           >
             <RefreshCw className="h-4 w-4" />
@@ -208,7 +212,7 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => onNavigate('clinics', 'clinics')}
-          className="pressable group rounded-2xl border border-zinc-200/80 bg-white p-5 text-left hover:border-teal-500/45 dark:border-white/[0.08] dark:bg-[#111216] dark:hover:border-teal-500/45"
+          className="transition active:scale-[0.98] disabled:active:scale-100 group rounded-2xl border border-zinc-200/80 bg-white p-5 text-left hover:border-teal-500/45 dark:border-white/[0.08] dark:bg-[#111216] dark:hover:border-teal-500/45"
         >
           <div className="flex items-center justify-between text-sm font-medium text-zinc-500 dark:text-zinc-400">
             <span>คลินิกเปิดตอนนี้</span>
@@ -253,7 +257,7 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => onNavigate('knowledge', 'inbox')}
-          className="pressable group rounded-2xl border border-zinc-200/80 bg-white p-5 text-left hover:border-teal-500/45 dark:border-white/[0.08] dark:bg-[#111216] dark:hover:border-teal-500/45"
+          className="transition active:scale-[0.98] disabled:active:scale-100 group rounded-2xl border border-zinc-200/80 bg-white p-5 text-left hover:border-teal-500/45 dark:border-white/[0.08] dark:bg-[#111216] dark:hover:border-teal-500/45"
         >
           <div className="flex items-center justify-between text-sm font-medium text-zinc-500 dark:text-zinc-400">
             <span>คำถามรอเพิ่ม FAQ</span>

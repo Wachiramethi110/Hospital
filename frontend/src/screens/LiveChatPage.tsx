@@ -9,12 +9,15 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
+  BookOpen,
   Bot,
   Building2,
   CheckCircle2,
   ChevronDown,
   ExternalLink,
+  Lock,
   Maximize2,
   MessageSquare,
   Minimize2,
@@ -23,17 +26,44 @@ import {
   RefreshCw,
   Search,
   Send,
+  Tag,
   Type,
   UserCheck,
   X,
   Zap,
 } from 'lucide-react';
 import { apiFetch, formatRelativeTh } from '@/helpers/backend-api';
-import type { ChatMessage, ChatSession, Clinic, StaffTemplate } from '@/helpers/data-types';
+import type {
+  ChatDepartmentTag,
+  ChatMessage,
+  ChatPriority,
+  ChatSession,
+  Clinic,
+  ConcurrencyStats,
+  FaqCategory,
+  LiveAvailabilityStatus,
+  StaffTemplate,
+} from '@/helpers/data-types';
+
+const DEPARTMENT_TAGS: ChatDepartmentTag[] = [
+  'นัดหมาย',
+  'ห้องบัตร',
+  'สิทธิ/ใบส่งตัว',
+  'ห้องยา/แล็บ',
+  'ทันตกรรม',
+  'ฝากครรภ์/เด็ก',
+  'อาการป่วย/คัดกรอง',
+  'ทั่วไป',
+];
 
 interface LiveChatViewProps {
   sessions: ChatSession[];
   clinics: Clinic[];
+  concurrency?: ConcurrencyStats | null;
+  liveAvailability?: LiveAvailabilityStatus | null;
+  currentUsername: string;
+  realtimeSignal?: { tick: number; userId: string };
+  sseConnected?: boolean;
   selectedUserId: string | null;
   subTab?: string;
   onSelectUser: (userId: string) => void;
@@ -47,6 +77,11 @@ type OpenPopover = 'none' | 'templates' | 'clinics';
 export function LiveChatView({
   sessions,
   clinics,
+  concurrency,
+  liveAvailability,
+  currentUsername,
+  realtimeSignal,
+  sseConnected,
   selectedUserId,
   subTab,
   onSelectUser,
@@ -55,7 +90,25 @@ export function LiveChatView({
   isActiveView,
 }: LiveChatViewProps) {
   const [filter, setFilter] = useState<'all' | 'human' | 'unread'>('all');
+  const [deptFilter, setDeptFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
+  const [visibleSessionsLimit, setVisibleSessionsLimit] = useState(50);
+  const [returningAll, setReturningAll] = useState(false);
+
+  // 1-Click Save-to-FAQ modal state
+  const [faqModalOpen, setFaqModalOpen] = useState(false);
+  const [savingFaq, setSavingFaq] = useState(false);
+  const [faqDraft, setFaqDraft] = useState<{
+    question_th: string;
+    answer_th: string;
+    keywordsText: string;
+    category: FaqCategory;
+  }>({
+    question_th: '',
+    answer_th: '',
+    keywordsText: '',
+    category: 'general',
+  });
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [activeSession, setActiveSession] = useState<ChatSession | null>(null);
   const [templates, setTemplates] = useState<StaffTemplate[]>([]);
@@ -165,11 +218,21 @@ export function LiveChatView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedUserId]);
 
+  // ดึงข้อความใหม่ทันที (< 50ms) เมื่อ SSE แจ้งเตือนว่ามีข้อความเข้าห้องที่เปิดอยู่
+  useEffect(() => {
+    if (!isActiveView || !selectedUserId || !realtimeSignal?.tick) return;
+    if (realtimeSignal.userId === '*' || realtimeSignal.userId === selectedUserId) {
+      fetchMessages(selectedUserId, true).catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [realtimeSignal?.tick, selectedUserId, isActiveView]);
+
+  // โพลสำรองทุก 12 วินาที (เผื่อกรณีเบราว์เซอร์ตัด SSE ชั่วคราว)
   useEffect(() => {
     if (!isActiveView || !selectedUserId) return;
     const t = setInterval(() => {
       fetchMessages(selectedUserId, true).catch(() => {});
-    }, 3000);
+    }, 12000);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isActiveView, selectedUserId]);
@@ -207,7 +270,7 @@ export function LiveChatView({
         opts.closeAndReturnToBot
           ? 'ส่งข้อความและคืนให้บอทดูแลต่อแล้ว'
           : opts.clinicId
-            ? 'ส่งการ์ดคลินิกเข้า LINE ผู้ป่วยแล้ว'
+            ? 'ส่งข้อมูลคลินิกเข้า LINE ผู้ป่วยแล้ว'
             : 'ส่งข้อความเข้า LINE เรียบร้อย',
       );
       lastMsgSigRef.current = '';
@@ -240,6 +303,88 @@ export function LiveChatView({
     }
   }
 
+  async function returnAllWaitingToBot() {
+    setReturningAll(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; updatedCount: number }>(
+        '/admin/api/handover/return-all-bot',
+        { method: 'POST', body: '{}' },
+      );
+      onToast(`คืนโหมดบอทอัตโนมัติทั้งหมด (${res.updatedCount} ห้อง) เรียบร้อย`);
+      lastMsgSigRef.current = '';
+      if (selectedUserId) await fetchMessages(selectedUserId, false);
+      await onRefreshSessions();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'คืนโหมดบอททั้งหมดไม่สำเร็จ');
+    } finally {
+      setReturningAll(false);
+    }
+  }
+
+  async function assignOrTakeOver(release = false) {
+    if (!selectedUserId) return;
+    try {
+      const res = await apiFetch<{ ok: boolean; session: ChatSession }>(
+        `/admin/api/handover/sessions/${encodeURIComponent(selectedUserId)}/assign`,
+        { method: 'POST', body: JSON.stringify({ release }) },
+      );
+      setActiveSession(res.session);
+      await onRefreshSessions();
+      onToast(release ? 'ปล่อยเคสให้ทีมแล้ว' : `รับดูแลเคสในชื่อ ${currentUsername} แล้ว`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'รับเคสไม่สำเร็จ');
+    }
+  }
+
+  async function updateRoomMeta(patch: {
+    department_tag?: ChatDepartmentTag;
+    priority?: ChatPriority;
+  }) {
+    if (!selectedUserId) return;
+    try {
+      const res = await apiFetch<{ ok: boolean; session: ChatSession }>(
+        `/admin/api/handover/sessions/${encodeURIComponent(selectedUserId)}/meta`,
+        { method: 'PATCH', body: JSON.stringify(patch) },
+      );
+      setActiveSession(res.session);
+      await onRefreshSessions();
+      onToast('อัปเดตแท็กห้องแชทเรียบร้อย');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'อัปเดตแท็กไม่สำเร็จ');
+    }
+  }
+
+  function openSaveFaqModal(staffMsgIndex: number) {
+    const staffMsg = messages[staffMsgIndex];
+    if (!staffMsg) return;
+    let prevUserQuestion = '';
+    for (let i = staffMsgIndex - 1; i >= 0; i--) {
+      if (messages[i]?.sender === 'user') {
+        prevUserQuestion = messages[i]!.message_text;
+        break;
+      }
+    }
+    const tag = activeSession?.department_tag;
+    const mappedCategory: FaqCategory =
+      tag === 'นัดหมาย'
+        ? 'appointments'
+        : tag === 'สิทธิ/ใบส่งตัว'
+          ? 'rights'
+          : tag === 'ห้องยา/แล็บ'
+            ? 'pharmacy_lab'
+            : tag === 'ทันตกรรม' || tag === 'ฝากครรภ์/เด็ก' || tag === 'อาการป่วย/คัดกรอง'
+              ? 'clinical'
+              : 'general';
+
+    setFaqDraft({
+      question_th: prevUserQuestion.slice(0, 280),
+      answer_th: staffMsg.message_text.slice(0, 3400),
+      keywordsText: '',
+      category: mappedCategory,
+    });
+    setFaqModalOpen(true);
+  }
+
   async function saveTemplates(next: StaffTemplate[]) {
     await apiFetch('/admin/api/handover/templates', {
       method: 'PUT',
@@ -252,14 +397,22 @@ export function LiveChatView({
     return sessions.filter((s) => {
       if (filter === 'human' && s.mode !== 'HUMAN') return false;
       if (filter === 'unread' && !(s.unread_count > 0)) return false;
+      if (deptFilter === 'urgent' && s.priority !== 'urgent') return false;
+      if (deptFilter !== 'all' && deptFilter !== 'urgent' && s.department_tag !== deptFilter) {
+        return false;
+      }
       const q = search.trim().toLowerCase();
       if (q) {
-        const hay = `${s.display_name} ${s.last_message} ${s.user_id}`.toLowerCase();
+        const hay = `${s.display_name} ${s.last_message} ${s.department_tag} ${s.assigned_to} ${s.user_id}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [sessions, filter, search]);
+  }, [sessions, filter, deptFilter, search]);
+
+  const lockedByOtherStaff = Boolean(
+    activeSession?.assigned_to && activeSession.assigned_to !== currentUsername,
+  );
 
   const filteredClinics = useMemo(() => {
     const q = clinicSearch.trim().toLowerCase();
@@ -292,12 +445,24 @@ export function LiveChatView({
                 รายชื่อผู้ป่วย ({filteredSessions.length})
               </div>
               <div className="flex items-center gap-1">
+                {waitingCount >= 2 && (
+                  <button
+                    type="button"
+                    disabled={returningAll}
+                    onClick={() => void returnAllWaitingToBot()}
+                    title="คืนห้องที่รอเจ้าหน้าที่ทั้งหมดกลับเป็นบอทอัตโนมัติ"
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 text-xs font-medium text-emerald-700 transition hover:bg-emerald-500/20 active:scale-[0.98] disabled:opacity-50 dark:text-emerald-400"
+                  >
+                    <Bot className="h-3.5 w-3.5" />
+                    <span>คืนบอททั้งหมด</span>
+                  </button>
+                )}
                 <a
                   href="https://chat.line.biz"
                   target="_blank"
                   rel="noopener noreferrer"
                   title="เปิด chat.line.biz"
-                  className="pressable inline-flex h-8 items-center gap-1 rounded-lg border border-zinc-200 px-2 text-xs font-medium text-zinc-600 hover:bg-zinc-50 dark:border-white/[0.09] dark:text-zinc-300 dark:hover:bg-white/[0.06]"
+                  className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-8 items-center gap-1 rounded-lg border border-zinc-200 px-2 text-xs font-medium text-zinc-600 hover:bg-zinc-50 dark:border-white/[0.09] dark:text-zinc-300 dark:hover:bg-white/[0.06]"
                 >
                   <span>LINE</span>
                   <ExternalLink className="h-3 w-3" />
@@ -305,7 +470,7 @@ export function LiveChatView({
                 <button
                   type="button"
                   onClick={() => onRefreshSessions()}
-                  className="pressable inline-flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 text-zinc-500 hover:text-zinc-900 dark:border-white/[0.09] dark:text-zinc-300 dark:hover:bg-white/[0.06]"
+                  className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 text-zinc-500 hover:text-zinc-900 dark:border-white/[0.09] dark:text-zinc-300 dark:hover:bg-white/[0.06]"
                   title="รีเฟรชรายการแชท"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
@@ -313,15 +478,56 @@ export function LiveChatView({
               </div>
             </div>
 
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="ค้นหาชื่อหรือข้อความ..."
-                className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50/70 pr-3 pl-9 text-sm text-zinc-900 outline-none focus:border-teal-500 dark:border-white/[0.09] dark:bg-[#161821] dark:text-zinc-100"
-              />
+            {concurrency && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200/70 bg-zinc-50/80 px-2.5 py-1.5 text-[11px] text-zinc-500 dark:border-white/[0.07] dark:bg-zinc-900/70 dark:text-zinc-400">
+                <span className="inline-flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-300">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      sseConnected ? 'bg-emerald-500' : 'bg-amber-400'
+                    }`}
+                  />
+                  {sseConnected ? 'เรียลไทม์' : 'กำลังเชื่อม'} • {concurrency.maxConcurrency} คิว
+                </span>
+                {liveAvailability && (
+                  <span
+                    title={liveAvailability.reasonTh}
+                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                      liveAvailability.isOnline
+                        ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
+                        : 'bg-zinc-200/80 text-zinc-600 dark:bg-white/10 dark:text-zinc-300'
+                    }`}
+                  >
+                    {liveAvailability.isOnline ? 'ในเวลารับแชท' : 'นอกเวลาทำการ'}
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="flex gap-1.5">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="ค้นหาชื่อ แผนก หรือข้อความ..."
+                  className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50/70 pr-3 pl-9 text-xs text-zinc-900 outline-none focus:border-teal-500 dark:border-white/[0.09] dark:bg-[#161821] dark:text-zinc-100"
+                />
+              </div>
+              <select
+                value={deptFilter}
+                onChange={(e) => setDeptFilter(e.target.value)}
+                title="กรองตามแผนกหรือความเร่งด่วน"
+                className="h-9 max-w-[116px] rounded-xl border border-zinc-200 bg-zinc-50/70 px-2 text-xs font-medium text-zinc-700 outline-none focus:border-teal-500 dark:border-white/[0.09] dark:bg-[#161821] dark:text-zinc-200"
+              >
+                <option value="all">ทุกแผนก</option>
+                <option value="urgent">เฉพาะด่วน</option>
+                {DEPARTMENT_TAGS.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="grid grid-cols-3 gap-1 rounded-xl bg-zinc-100/90 p-1 text-xs dark:bg-zinc-900">
@@ -359,7 +565,8 @@ export function LiveChatView({
                 ไม่มีรายการแชทในหมวดนี้
               </div>
             ) : (
-              filteredSessions.map((s) => {
+              <>
+                {filteredSessions.slice(0, visibleSessionsLimit).map((s) => {
                 const selected = s.user_id === selectedUserId;
                 const isHuman = s.mode === 'HUMAN';
                 return (
@@ -399,14 +606,19 @@ export function LiveChatView({
                         {s.last_message || '-'}
                       </div>
 
-                      <div className="mt-1.5 flex items-center gap-1.5">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                        {s.priority === 'urgent' && (
+                          <span className="rounded-md bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                            ด่วน
+                          </span>
+                        )}
                         {s.unread_count > 0 && (
                           <span className="tabular-nums rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
                             {s.unread_count} ใหม่
                           </span>
                         )}
                         <span
-                          className={`rounded-md px-1.5 py-0.5 text-[11px] font-medium ${
+                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
                             isHuman
                               ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
                               : 'bg-zinc-100 text-zinc-500 dark:bg-white/[0.07] dark:text-zinc-400'
@@ -414,11 +626,31 @@ export function LiveChatView({
                         >
                           {isHuman ? 'โหมดพนักงาน' : 'บอทดูแล'}
                         </span>
+                        {s.department_tag && s.department_tag !== 'ทั่วไป' && (
+                          <span className="rounded-md bg-teal-500/10 px-1.5 py-0.5 text-[10px] font-medium text-teal-700 dark:text-teal-300">
+                            {s.department_tag}
+                          </span>
+                        )}
+                        {s.assigned_to && (
+                          <span className="rounded-md bg-indigo-500/12 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 dark:text-indigo-300">
+                            ดูแล: {s.assigned_to}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </button>
                 );
-              })
+              })}
+                {filteredSessions.length > visibleSessionsLimit && (
+                  <button
+                    type="button"
+                    onClick={() => setVisibleSessionsLimit((n) => n + 50)}
+                    className="mt-1 w-full rounded-xl border border-zinc-200 py-2 text-xs font-medium text-zinc-600 transition hover:bg-zinc-50 dark:border-white/[0.08] dark:text-zinc-300 dark:hover:bg-white/[0.05]"
+                  >
+                    แสดงแชทเพิ่มเติม ({filteredSessions.length - visibleSessionsLimit} ห้อง)
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -435,7 +667,7 @@ export function LiveChatView({
               เลือกผู้ป่วยจากรายการด้านซ้าย
             </div>
             <p className="mt-1.5 max-w-sm text-sm text-zinc-500 dark:text-zinc-400">
-              อ่านข้อความสะดวก ตอบกลับทันที ส่งข้อความด่วน หรือส่งการ์ดเวลาทำการคลินิกเข้า LINE ได้ใน 1 คลิก
+              อ่านข้อความสะดวก ตอบกลับทันที ส่งข้อความด่วน หรือส่งข้อมูลเวลาทำการคลินิกเข้า LINE ได้ใน 1 คลิก
             </p>
           </div>
         ) : (
@@ -475,13 +707,83 @@ export function LiveChatView({
                 </div>
               </div>
 
-              {/* Reading Ergonomics + Bot Mode Controls */}
-              <div className="flex items-center gap-1.5">
+              {/* Reading Ergonomics + Department Tag + Assign + Bot Mode Controls */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeSession && (
+                  <>
+                    <div className="inline-flex h-9 items-center gap-1 rounded-xl border border-zinc-200 bg-zinc-50/70 px-2 dark:border-white/[0.09] dark:bg-[#161821]">
+                      <Tag className="h-3.5 w-3.5 text-teal-500" />
+                      <select
+                        value={activeSession.department_tag || 'ทั่วไป'}
+                        onChange={(e) =>
+                          void updateRoomMeta({
+                            department_tag: e.target.value as ChatDepartmentTag,
+                          })
+                        }
+                        title="เปลี่ยนแท็กแผนกของเคสนี้"
+                        className="bg-transparent text-xs font-medium text-zinc-700 outline-none dark:text-zinc-200"
+                      >
+                        {DEPARTMENT_TAGS.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void updateRoomMeta({
+                          priority: activeSession.priority === 'urgent' ? 'normal' : 'urgent',
+                        })
+                      }
+                      title="สลับป้ายเคสด่วน"
+                      className={`inline-flex h-9 items-center gap-1 rounded-xl border px-2.5 text-xs font-semibold transition active:scale-[0.98] ${
+                        activeSession.priority === 'urgent'
+                          ? 'border-rose-500/40 bg-rose-500/12 text-rose-600 dark:text-rose-400'
+                          : 'border-zinc-200 text-zinc-500 hover:bg-zinc-50 dark:border-white/[0.09] dark:text-zinc-300 dark:hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      <span className="hidden xl:inline">
+                        {activeSession.priority === 'urgent' ? 'ด่วน' : 'ปกติ'}
+                      </span>
+                    </button>
+
+                    {activeSession.assigned_to === currentUsername ? (
+                      <button
+                        type="button"
+                        onClick={() => void assignOrTakeOver(true)}
+                        title="ปล่อยเคสให้เจ้าหน้าที่อื่นรับต่อได้"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-indigo-500/35 bg-indigo-500/10 px-2.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-500/20 active:scale-[0.98] dark:text-indigo-300"
+                      >
+                        <UserCheck className="h-3.5 w-3.5" />
+                        <span>ดูแลโดยคุณ</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void assignOrTakeOver(false)}
+                        title={
+                          activeSession.assigned_to
+                            ? `รับช่วงต่อจาก ${activeSession.assigned_to}`
+                            : 'กดรับดูแลเคสนี้เพื่อกันตอบชนกัน'
+                        }
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-zinc-200 px-2.5 text-xs font-semibold text-zinc-700 transition hover:bg-zinc-50 active:scale-[0.98] dark:border-white/[0.09] dark:text-zinc-200 dark:hover:bg-white/[0.06]"
+                      >
+                        <UserCheck className="h-3.5 w-3.5 text-teal-500" />
+                        <span>{activeSession.assigned_to ? 'รับช่วงต่อ' : 'รับเคสนี้'}</span>
+                      </button>
+                    )}
+                  </>
+                )}
+
                 <button
                   type="button"
                   onClick={() => setLargeText((v) => !v)}
                   title="สลับขนาดตัวอักษรอ่านแชท (ปกติ / ใหญ่)"
-                  className={`pressable inline-flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
+                  className={`transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
                     largeText
                       ? 'border-teal-500/40 bg-teal-500/12 text-teal-700 dark:text-teal-300'
                       : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-white/[0.09] dark:text-zinc-300 dark:hover:bg-white/[0.06]'
@@ -495,7 +797,7 @@ export function LiveChatView({
                   type="button"
                   onClick={() => setExpandChat((v) => !v)}
                   title={expandChat ? 'แสดงรายชื่อผู้ป่วยด้านซ้าย' : 'ซ่อนรายชื่อเพื่ออ่านแชทเต็มจอ'}
-                  className={`pressable inline-flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
+                  className={`transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors ${
                     expandChat
                       ? 'border-teal-500/40 bg-teal-500/12 text-teal-700 dark:text-teal-300'
                       : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-white/[0.09] dark:text-zinc-300 dark:hover:bg-white/[0.06]'
@@ -518,7 +820,7 @@ export function LiveChatView({
                   <button
                     type="button"
                     onClick={() => switchMode('HUMAN')}
-                    className="pressable inline-flex h-9 items-center gap-1.5 rounded-xl border border-zinc-200 px-3 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.09] dark:text-zinc-200 dark:hover:bg-white/[0.06]"
+                    className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-9 items-center gap-1.5 rounded-xl border border-zinc-200 px-3 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.09] dark:text-zinc-200 dark:hover:bg-white/[0.06]"
                   >
                     <PauseCircle className="h-4 w-4 text-amber-500" />
                     <span>พักบอท</span>
@@ -527,7 +829,7 @@ export function LiveChatView({
                   <button
                     type="button"
                     onClick={() => switchMode('BOT')}
-                    className="pressable inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-500"
+                    className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-500"
                   >
                     <CheckCircle2 className="h-4 w-4" />
                     <span>ปิดเคสคืนบอท</span>
@@ -579,25 +881,38 @@ export function LiveChatView({
                           className={`flex flex-col ${isUser ? 'items-start' : 'items-end'}`}
                         >
                           <div
-                            className={`max-w-[86%] rounded-2xl px-4 py-3 leading-[1.68] whitespace-pre-wrap shadow-2xs ${
-                              largeText ? 'text-[17px]' : 'text-[15.5px]'
+                            className={`max-w-[84%] rounded-2xl px-4 py-3 leading-relaxed whitespace-pre-wrap ${
+                              largeText ? 'text-[17px]' : 'text-[15px]'
                             } ${
                               isUser
-                                ? 'rounded-bl-sm border border-zinc-200/90 bg-white text-zinc-900 dark:border-white/[0.1] dark:bg-[#181a24] dark:text-zinc-100'
+                                ? 'rounded-bl-sm border border-zinc-200 bg-white text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100'
                                 : isStaff
-                                  ? 'rounded-br-sm bg-teal-600 text-white dark:bg-teal-500 dark:font-medium dark:text-zinc-950'
-                                  : 'rounded-br-sm border border-teal-500/25 bg-teal-50/90 text-zinc-900 dark:border-teal-500/25 dark:bg-teal-500/12 dark:text-teal-50'
+                                  ? 'rounded-br-sm bg-teal-700 text-white dark:bg-teal-600 dark:text-white'
+                                  : 'rounded-br-sm border border-zinc-200/80 bg-zinc-100 text-zinc-800 dark:border-zinc-800 dark:bg-zinc-800/80 dark:text-zinc-100'
                             }`}
                           >
                             {m.message_text}
                           </div>
-                          <span className="tabular-nums mt-1 px-1.5 text-xs text-zinc-400">
-                            {isUser ? 'ผู้ป่วย' : isStaff ? 'เจ้าหน้าที่' : 'บอทอัตโนมัติ'} •{' '}
-                            {new Date(m.created_at).toLocaleTimeString('th-TH', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </span>
+                          <div className="mt-1 flex items-center gap-2 px-1 text-xs text-zinc-400">
+                            <span className="tabular-nums">
+                              {isUser ? 'ผู้ป่วย' : isStaff ? 'เจ้าหน้าที่' : 'ระบบอัตโนมัติ'} •{' '}
+                              {new Date(m.created_at).toLocaleTimeString('th-TH', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                            {isStaff && (
+                              <button
+                                type="button"
+                                onClick={() => openSaveFaqModal(idx)}
+                                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-teal-600 transition hover:bg-teal-500/10 dark:text-teal-400"
+                                title="บันทึกคำถามและคำตอบนี้เข้าคลัง FAQ เพื่อให้บอทตอบแทนในครั้งถัดไป"
+                              >
+                                <BookOpen className="h-3 w-3" />
+                                เก็บเป็น FAQ
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </React.Fragment>
                     );
@@ -610,7 +925,7 @@ export function LiveChatView({
                 <button
                   type="button"
                   onClick={() => scrollToBottom(true)}
-                  className="pressable modal-animate absolute right-5 bottom-4 inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white/95 px-3.5 py-2 text-xs font-semibold text-zinc-700 shadow-lg backdrop-blur-sm hover:border-teal-500 hover:text-teal-600 dark:border-white/15 dark:bg-[#181b25]/95 dark:text-zinc-100"
+                  className="transition active:scale-[0.98] disabled:active:scale-100 animate-pop absolute right-5 bottom-4 inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white/95 px-3.5 py-2 text-xs font-semibold text-zinc-700 shadow-lg backdrop-blur-sm hover:border-teal-500 hover:text-teal-600 dark:border-white/15 dark:bg-[#181b25]/95 dark:text-zinc-100"
                 >
                   <ArrowDown className="h-3.5 w-3.5" />
                   <span>ไปข้อความล่าสุด</span>
@@ -625,7 +940,7 @@ export function LiveChatView({
             >
               {/* Upward Popover 1: ข้อความด่วน */}
               {openPopover === 'templates' && (
-                <div className="modal-animate absolute right-4 bottom-full left-4 z-30 mb-2 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl sm:right-auto sm:w-[460px] dark:border-white/[0.12] dark:bg-[#151720]">
+                <div className="animate-pop absolute right-4 bottom-full left-4 z-30 mb-2 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl sm:right-auto sm:w-[460px] dark:border-white/[0.12] dark:bg-[#151720]">
                   <div className="flex items-center justify-between gap-2 border-b border-zinc-100 px-4 py-2.5 dark:border-white/[0.07]">
                     <div className="flex items-center gap-3 text-xs">
                       <span className="inline-flex items-center gap-1.5 font-bold text-zinc-800 dark:text-white">
@@ -708,13 +1023,13 @@ export function LiveChatView({
                 </div>
               )}
 
-              {/* Upward Popover 2: ส่งการ์ดเวลาทำการคลินิกแบบสด (ค้นหา + ส่งใน 1 คลิก) */}
+              {/* Upward Popover 2: ส่งข้อมูลเวลาทำการคลินิกแบบสด (ค้นหา + ส่งใน 1 คลิก) */}
               {openPopover === 'clinics' && (
-                <div className="modal-animate absolute right-4 bottom-full left-4 z-30 mb-2 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl sm:right-auto sm:left-32 sm:w-[420px] dark:border-white/[0.12] dark:bg-[#151720]">
+                <div className="animate-pop absolute right-4 bottom-full left-4 z-30 mb-2 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl sm:right-auto sm:left-32 sm:w-[420px] dark:border-white/[0.12] dark:bg-[#151720]">
                   <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-2.5 dark:border-white/[0.07]">
                     <span className="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-800 dark:text-white">
                       <Building2 className="h-3.5 w-3.5 text-teal-500" />
-                      ส่งการ์ดเวลาทำการคลินิกเข้า LINE (1 คลิก)
+                      ส่งข้อมูลเวลาทำการคลินิกเข้า LINE (1 คลิก)
                     </span>
                     <button
                       type="button"
@@ -765,7 +1080,7 @@ export function LiveChatView({
                             </div>
                           </div>
                           <span className="shrink-0 rounded-lg bg-teal-500/15 px-2.5 py-1 text-xs font-semibold text-teal-700 dark:text-teal-300">
-                            ส่งการ์ด
+                            ส่งข้อมูล
                           </span>
                         </button>
                       ))
@@ -782,7 +1097,7 @@ export function LiveChatView({
                     onClick={() =>
                       setOpenPopover((p) => (p === 'templates' ? 'none' : 'templates'))
                     }
-                    className={`pressable inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
+                    className={`transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
                       openPopover === 'templates'
                         ? 'border-amber-500/50 bg-amber-500/12 text-amber-700 dark:text-amber-300'
                         : 'border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100 dark:border-white/[0.09] dark:bg-[#171922] dark:text-zinc-200 dark:hover:bg-white/[0.07]'
@@ -802,14 +1117,14 @@ export function LiveChatView({
                     onClick={() =>
                       setOpenPopover((p) => (p === 'clinics' ? 'none' : 'clinics'))
                     }
-                    className={`pressable inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
+                    className={`transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
                       openPopover === 'clinics'
                         ? 'border-teal-500/50 bg-teal-500/12 text-teal-700 dark:text-teal-300'
                         : 'border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100 dark:border-white/[0.09] dark:bg-[#171922] dark:text-zinc-200 dark:hover:bg-white/[0.07]'
                     }`}
                   >
                     <Building2 className="h-3.5 w-3.5 text-teal-500" />
-                    <span>ส่งการ์ดคลินิก</span>
+                    <span>ส่งข้อมูลคลินิก</span>
                     <ChevronDown
                       className={`h-3.5 w-3.5 opacity-70 transition-transform ${
                         openPopover === 'clinics' ? 'rotate-180' : ''
@@ -823,11 +1138,28 @@ export function LiveChatView({
                 </span>
               </div>
 
+              {/* Conflict Lock Banner (ป้องกันแอดมิน 2 คนพิมพ์ตอบชนกัน) */}
+              {lockedByOtherStaff && (
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-300">
+                  <span className="inline-flex items-center gap-2 font-medium">
+                    <Lock className="h-3.5 w-3.5 shrink-0" />
+                    เคสนี้กำลังดูแลโดย <strong>{activeSession?.assigned_to}</strong> (ล็อกช่องพิมพ์กันตอบชนกัน)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void assignOrTakeOver(false)}
+                    className="rounded-lg bg-amber-500 px-3 py-1 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400 active:scale-[0.98]"
+                  >
+                    รับช่วงต่อ (Take Over)
+                  </button>
+                </div>
+              )}
+
               {/* Clean Single-Row Auto-Growing Composer */}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (!replyText.trim() || sending) return;
+                  if (!replyText.trim() || sending || lockedByOtherStaff) return;
                   const txt = replyText.trim();
                   setReplyText('');
                   void sendReply({ text: txt });
@@ -837,32 +1169,37 @@ export function LiveChatView({
                 <textarea
                   ref={inputRef}
                   rows={1}
+                  disabled={lockedByOtherStaff}
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
-                      if (replyText.trim() && !sending) {
+                      if (replyText.trim() && !sending && !lockedByOtherStaff) {
                         const txt = replyText.trim();
                         setReplyText('');
                         void sendReply({ text: txt });
                       }
                     }
                   }}
-                  placeholder="พิมพ์ข้อความตอบผู้ป่วย..."
-                  className="max-h-[150px] min-h-[44px] flex-1 resize-none rounded-xl border border-zinc-200 bg-zinc-50/70 px-3.5 py-2.5 text-[15px] leading-relaxed text-zinc-900 placeholder:text-zinc-400 outline-none transition-colors focus:border-teal-500 focus:bg-white dark:border-white/[0.1] dark:bg-[#161821] dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-teal-400 dark:focus:bg-[#1a1d28]"
+                  placeholder={
+                    lockedByOtherStaff
+                      ? `กำลังดูแลโดย ${activeSession?.assigned_to} — กด "รับช่วงต่อ" เพื่อตอบเคสนี้`
+                      : 'พิมพ์ข้อความตอบผู้ป่วย...'
+                  }
+                  className="max-h-[150px] min-h-[44px] flex-1 resize-none rounded-xl border border-zinc-200 bg-zinc-50/70 px-3.5 py-2.5 text-[15px] leading-relaxed text-zinc-900 placeholder:text-zinc-400 outline-none transition-colors focus:border-teal-500 focus:bg-white disabled:cursor-not-allowed disabled:opacity-60 dark:border-white/[0.1] dark:bg-[#161821] dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-teal-400 dark:focus:bg-[#1a1d28]"
                 />
                 <button
                   type="submit"
-                  disabled={!replyText.trim() || sending}
-                  className="pressable inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 text-sm font-semibold text-white hover:bg-teal-500 disabled:opacity-40 dark:bg-teal-500 dark:text-zinc-950"
+                  disabled={!replyText.trim() || sending || lockedByOtherStaff}
+                  className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 text-sm font-semibold text-white hover:bg-teal-500 disabled:opacity-40 dark:bg-teal-500 dark:text-zinc-950"
                 >
                   <Send className="h-4 w-4" />
                   <span>ส่งเข้า LINE</span>
                 </button>
                 <button
                   type="button"
-                  disabled={sending}
+                  disabled={sending || lockedByOtherStaff}
                   title="ส่งข้อความนี้พร้อมคืนระบบให้บอทดูแลต่อทันที"
                   onClick={() => {
                     const txt =
@@ -871,7 +1208,7 @@ export function LiveChatView({
                     setReplyText('');
                     void sendReply({ text: txt, closeAndReturnToBot: true });
                   }}
-                  className="pressable hidden h-11 shrink-0 items-center justify-center rounded-xl border border-zinc-200 px-3 text-xs font-semibold text-zinc-600 hover:bg-zinc-50 sm:inline-flex dark:border-white/[0.09] dark:text-zinc-300 dark:hover:bg-white/[0.06]"
+                  className="transition active:scale-[0.98] disabled:active:scale-100 hidden h-11 shrink-0 items-center justify-center rounded-xl border border-zinc-200 px-3 text-xs font-semibold text-zinc-600 hover:bg-zinc-50 disabled:opacity-40 sm:inline-flex dark:border-white/[0.09] dark:text-zinc-300 dark:hover:bg-white/[0.06]"
                 >
                   ส่ง + คืนบอท
                 </button>
@@ -881,6 +1218,145 @@ export function LiveChatView({
         )}
       </div>
 
+      {/* 1-Click Save Staff Reply to FAQ Modal (สถานะรอหน่วยงานยืนยัน) */}
+      {faqModalOpen && selectedUserId && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          onClick={() => setFaqModalOpen(false)}
+        >
+          <div
+            className="animate-pop w-full max-w-lg rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/[0.1] dark:bg-[#14151b]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-zinc-900 dark:text-white">
+                  เก็บคำตอบเป็นคลังความรู้ FAQ (1 คลิก)
+                </h3>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  บันทึกทันทีในสถานะ &ldquo;รอหน่วยงานยืนยัน&rdquo; เพื่อให้บอทช่วยตอบแทนในครั้งถัดไป
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFaqModalOpen(false)}
+                className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!faqDraft.question_th.trim() || !faqDraft.answer_th.trim()) return;
+                setSavingFaq(true);
+                try {
+                  const keywords = faqDraft.keywordsText
+                    .split(',')
+                    .map((k) => k.trim())
+                    .filter(Boolean);
+                  await apiFetch(
+                    `/admin/api/handover/sessions/${encodeURIComponent(selectedUserId)}/save-faq`,
+                    {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        category: faqDraft.category,
+                        question_th: faqDraft.question_th.trim(),
+                        answer_th: faqDraft.answer_th.trim(),
+                        keywords,
+                      }),
+                    },
+                  );
+                  setFaqModalOpen(false);
+                  onToast('บันทึกเข้าคลัง FAQ (รอหน่วยงานยืนยัน) และสอนบอททันทีแล้ว');
+                } catch (err) {
+                  onToast(err instanceof Error ? err.message : 'บันทึก FAQ ไม่สำเร็จ');
+                } finally {
+                  setSavingFaq(false);
+                }
+              }}
+              className="space-y-3.5 text-sm"
+            >
+              <div>
+                <label className="mb-1 block text-xs font-medium text-zinc-500">
+                  คำถามจากผู้ป่วย
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={faqDraft.question_th}
+                  onChange={(e) => setFaqDraft({ ...faqDraft, question_th: e.target.value })}
+                  placeholder="เช่น ขอใบรับรองแพทย์ต้องติดต่อชั้นไหน?"
+                  className="h-10 w-full rounded-xl border border-zinc-200 bg-transparent px-3.5 outline-none focus:border-teal-500 dark:border-white/10 dark:bg-[#161821]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-zinc-500">หมวดหมู่</label>
+                  <select
+                    value={faqDraft.category}
+                    onChange={(e) =>
+                      setFaqDraft({ ...faqDraft, category: e.target.value as FaqCategory })
+                    }
+                    className="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 outline-none focus:border-teal-500 dark:border-white/10 dark:bg-[#161821]"
+                  >
+                    <option value="general">ทั่วไป</option>
+                    <option value="hours">เวลาทำการ</option>
+                    <option value="appointments">นัดหมาย</option>
+                    <option value="rights">สิทธิรักษา / ใบส่งตัว</option>
+                    <option value="pharmacy_lab">ห้องยา / ห้องแล็บ</option>
+                    <option value="clinical">คลินิก / อาการ</option>
+                    <option value="documents">เอกสาร / ใบรับรอง</option>
+                    <option value="location">สถานที่ / แผนที่</option>
+                    <option value="contact">เบอร์โทรติดต่อ</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-zinc-500">
+                    คีย์เวิร์ดเพิ่มเติม (คั่นด้วย ,)
+                  </label>
+                  <input
+                    type="text"
+                    value={faqDraft.keywordsText}
+                    onChange={(e) => setFaqDraft({ ...faqDraft, keywordsText: e.target.value })}
+                    placeholder="เว้นว่างให้สร้างอัตโนมัติ"
+                    className="h-10 w-full rounded-xl border border-zinc-200 bg-transparent px-3 outline-none focus:border-teal-500 dark:border-white/10 dark:bg-[#161821]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-zinc-500">
+                  คำตอบมาตรฐานสำหรับบอท
+                </label>
+                <textarea
+                  rows={4}
+                  required
+                  value={faqDraft.answer_th}
+                  onChange={(e) => setFaqDraft({ ...faqDraft, answer_th: e.target.value })}
+                  className="w-full rounded-xl border border-zinc-200 bg-transparent p-3 outline-none focus:border-teal-500 dark:border-white/10 dark:bg-[#161821]"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setFaqModalOpen(false)}
+                  className="h-10 rounded-xl border border-zinc-200 px-4 text-sm transition active:scale-[0.98] dark:border-white/10"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingFaq}
+                  className="h-10 rounded-xl bg-teal-600 px-5 text-sm font-semibold text-white transition hover:bg-teal-500 active:scale-[0.98] disabled:opacity-50 dark:bg-teal-500 dark:text-zinc-950"
+                >
+                  {savingFaq ? 'กำลังบันทึก...' : 'บันทึกเป็น FAQ ทันที'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Add Quick Template Modal */}
       {showTplModal && (
         <div
@@ -888,7 +1364,7 @@ export function LiveChatView({
           onClick={() => setShowTplModal(false)}
         >
           <div
-            className="modal-animate w-full max-w-lg rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/[0.1] dark:bg-[#14151b]"
+            className="animate-pop w-full max-w-lg rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/[0.1] dark:bg-[#14151b]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-5 flex items-center justify-between">
@@ -950,13 +1426,13 @@ export function LiveChatView({
                 <button
                   type="button"
                   onClick={() => setShowTplModal(false)}
-                  className="pressable h-10 rounded-xl border border-zinc-200 px-4 text-sm dark:border-white/10"
+                  className="transition active:scale-[0.98] disabled:active:scale-100 h-10 rounded-xl border border-zinc-200 px-4 text-sm dark:border-white/10"
                 >
                   ยกเลิก
                 </button>
                 <button
                   type="submit"
-                  className="pressable h-10 rounded-xl bg-teal-600 px-5 text-sm font-semibold text-white dark:bg-teal-500 dark:text-zinc-950"
+                  className="transition active:scale-[0.98] disabled:active:scale-100 h-10 rounded-xl bg-teal-600 px-5 text-sm font-semibold text-white dark:bg-teal-500 dark:text-zinc-950"
                 >
                   บันทึก
                 </button>

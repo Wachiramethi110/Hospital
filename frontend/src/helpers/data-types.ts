@@ -174,12 +174,44 @@ export interface Faq {
   is_active: boolean;
 }
 
+export interface ConcurrencyStats {
+  maxConcurrency: number;
+  activeWorkers: number;
+  queuedEvents: number;
+  totalProcessed: number;
+  totalErrors: number;
+  peakConcurrency: number;
+  avgProcessMs: number;
+}
+
+export type ChatPriority = 'normal' | 'urgent';
+export type ChatDepartmentTag =
+  | 'นัดหมาย'
+  | 'ห้องบัตร'
+  | 'สิทธิ/ใบส่งตัว'
+  | 'ห้องยา/แล็บ'
+  | 'ทันตกรรม'
+  | 'ฝากครรภ์/เด็ก'
+  | 'อาการป่วย/คัดกรอง'
+  | 'ทั่วไป';
+
+export interface LiveAvailabilityStatus {
+  isOnline: boolean;
+  mode: 'auto' | 'online' | 'offline';
+  hoursLabelTh: string;
+  reasonTh: string;
+}
+
 export interface ChatSession {
   user_id: string;
   display_name: string;
   picture_url: string;
   mode: 'BOT' | 'HUMAN';
   reason: string;
+  department_tag: ChatDepartmentTag;
+  priority: ChatPriority;
+  assigned_to: string;
+  assigned_at: string | null;
   requested_at: string | null;
   expires_at: string | null;
   unread_count: number;
@@ -210,11 +242,13 @@ export interface DatabaseStats {
   tableCounts: Record<string, number>;
 }
 
+export type AdminRole = 'superadmin' | 'admin' | 'staff';
+
 export interface AdminUser {
   id: number;
   username: string;
   display_name: string;
-  role: 'admin' | 'staff';
+  role: AdminRole;
   is_active: boolean;
   last_login_at: string | null;
   created_at: string;

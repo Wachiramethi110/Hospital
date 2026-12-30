@@ -211,13 +211,17 @@ export function applySchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_faq_questions_answers_verified
       ON faq_questions_answers (verified);
 
-    -- 9) ตารางห้องแชทผู้ป่วยรายบุคคลและสถานะโหมดบอท/พนักงาน
+    -- 9) ตารางห้องแชทผู้ป่วยรายบุคคลและสถานะโหมดบอท/พนักงาน (พร้อมแท็กแผนก ความเร่งด่วน และการรับเคส)
     CREATE TABLE IF NOT EXISTS patient_chat_rooms (
       user_id TEXT PRIMARY KEY,
       display_name TEXT NOT NULL DEFAULT '',
       picture_url TEXT NOT NULL DEFAULT '',
       mode TEXT NOT NULL DEFAULT 'BOT',
       reason TEXT NOT NULL DEFAULT '',
+      department_tag TEXT NOT NULL DEFAULT 'ทั่วไป',
+      priority TEXT NOT NULL DEFAULT 'normal',
+      assigned_to TEXT NOT NULL DEFAULT '',
+      assigned_at TEXT,
       requested_at TEXT,
       expires_at TEXT,
       unread_count INTEGER NOT NULL DEFAULT 0,
@@ -296,4 +300,20 @@ export function applySchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_line_webhook_events_time
       ON line_webhook_events (received_at);
   `);
+
+  // 3. อัปเกรดคอลัมน์ใหม่ให้ตาราง patient_chat_rooms เดิมอัตโนมัติ (ไม่กระทบข้อมูลแชทเก่า)
+  const roomCols = db.prepare('PRAGMA table_info(patient_chat_rooms)').all() as Array<{ name: string }>;
+  const existingCols = new Set(roomCols.map((c) => c.name));
+  if (!existingCols.has('department_tag')) {
+    db.exec("ALTER TABLE patient_chat_rooms ADD COLUMN department_tag TEXT NOT NULL DEFAULT 'ทั่วไป';");
+  }
+  if (!existingCols.has('priority')) {
+    db.exec("ALTER TABLE patient_chat_rooms ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal';");
+  }
+  if (!existingCols.has('assigned_to')) {
+    db.exec("ALTER TABLE patient_chat_rooms ADD COLUMN assigned_to TEXT NOT NULL DEFAULT '';");
+  }
+  if (!existingCols.has('assigned_at')) {
+    db.exec('ALTER TABLE patient_chat_rooms ADD COLUMN assigned_at TEXT;');
+  }
 }

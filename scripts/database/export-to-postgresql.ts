@@ -26,6 +26,7 @@ async function main(): Promise<void> {
   // ดึงบัญชีผู้ใช้/รหัสผ่านล่าสุดจาก PostgreSQL 17 ก่อน (หากผู้ใช้เคยแก้ใน DBeaver ไว้ จะไม่ถูกทับ!)
   const pgSync = new PostgresAdminsSync({ enabled: true });
   await pgSync.pullFromPostgresToSqlite(db.admins);
+  db.admins.ensureDefaultSuperadmin(env.SUPERADMIN_USERNAME, env.SUPERADMIN_PASSWORD);
   await pgSync.close();
 
   const admins = db.admins.listFull();
@@ -68,7 +69,7 @@ async function main(): Promise<void> {
     '  username TEXT UNIQUE NOT NULL,',
     '  password TEXT NOT NULL,',
     "  display_name TEXT NOT NULL DEFAULT '',",
-    "  role TEXT NOT NULL DEFAULT 'admin' CHECK (role IN ('admin', 'staff')),",
+    "  role TEXT NOT NULL DEFAULT 'admin' CHECK (role IN ('superadmin', 'admin', 'staff')),",
     '  is_active BOOLEAN NOT NULL DEFAULT TRUE,',
     '  last_login_at TIMESTAMPTZ,',
     '  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),',
@@ -189,9 +190,13 @@ async function main(): Promise<void> {
     '  unread_count INTEGER NOT NULL DEFAULT 0,',
     "  last_message TEXT NOT NULL DEFAULT '',",
     '  last_message_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),',
+    "  department_tag TEXT NOT NULL DEFAULT 'ทั่วไป',",
+    "  priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('normal', 'urgent')),",
+    "  assigned_to TEXT NOT NULL DEFAULT '',",
+    '  assigned_at TIMESTAMPTZ,',
     '  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()',
     ');',
-    "COMMENT ON TABLE patient_chat_rooms IS 'ห้องแชทผู้ป่วยรายบุคคลและสถานะโหมดบอท/พนักงาน';",
+    "COMMENT ON TABLE patient_chat_rooms IS 'ห้องแชทผู้ป่วยรายบุคคล โหมดบอท/พนักงาน แท็กแผนก ความเร่งด่วน และผู้รับผิดชอบเคส';",
     'CREATE INDEX IF NOT EXISTS idx_patient_chat_rooms_mode ON patient_chat_rooms (mode, last_message_at DESC);',
     '',
     '-- [ตารางที่ 10] patient_chat_messages: ข้อความสนทนาในห้องแชทผู้ป่วย',
@@ -271,10 +276,10 @@ async function main(): Promise<void> {
     'ORDER BY c.sort_order, s.day_of_week, s.open_time;',
     '',
     'CREATE OR REPLACE VIEW v_active_patient_chats AS',
-    'SELECT user_id, display_name, mode, unread_count, last_message, last_message_at, expires_at',
+    'SELECT user_id, display_name, mode, department_tag, priority, assigned_to, unread_count, last_message, last_message_at, expires_at',
     'FROM patient_chat_rooms',
-    "WHERE mode = 'HUMAN' OR unread_count > 0",
-    'ORDER BY unread_count DESC, last_message_at DESC;',
+    "WHERE mode = 'HUMAN' OR priority = 'urgent' OR unread_count > 0",
+    "ORDER BY CASE WHEN priority = 'urgent' THEN 0 ELSE 1 END, unread_count DESC, last_message_at DESC;",
     '',
     '-- 3. ซิงก์ข้อมูลล่าสุดเข้าตารางทั้ง 13 ตาราง',
     'TRUNCATE TABLE clinic_open_hours, clinic_special_hours, hospital_announcements, unanswered_questions, faq_questions_answers RESTART IDENTITY CASCADE;',
@@ -342,7 +347,7 @@ async function main(): Promise<void> {
     lines.push('', '-- ซิงก์ตาราง patient_chat_rooms');
     for (const s of sessions) {
       lines.push(
-        `INSERT INTO patient_chat_rooms (user_id, display_name, picture_url, mode, reason, unread_count, last_message, last_message_at, updated_at) VALUES (${esc(s.user_id)}, ${esc(s.display_name)}, ${esc(s.picture_url)}, ${esc(s.mode)}, ${esc(s.reason)}, ${esc(s.unread_count)}, ${esc(s.last_message)}, ${esc(s.last_message_at)}, ${esc(s.updated_at)}) ON CONFLICT (user_id) DO UPDATE SET display_name = EXCLUDED.display_name, picture_url = EXCLUDED.picture_url, mode = EXCLUDED.mode, reason = EXCLUDED.reason, unread_count = EXCLUDED.unread_count, last_message = EXCLUDED.last_message, last_message_at = EXCLUDED.last_message_at, updated_at = EXCLUDED.updated_at;`,
+        `INSERT INTO patient_chat_rooms (user_id, display_name, picture_url, mode, reason, unread_count, last_message, last_message_at, department_tag, priority, assigned_to, assigned_at, updated_at) VALUES (${esc(s.user_id)}, ${esc(s.display_name)}, ${esc(s.picture_url)}, ${esc(s.mode)}, ${esc(s.reason)}, ${esc(s.unread_count)}, ${esc(s.last_message)}, ${esc(s.last_message_at)}, ${esc(s.department_tag)}, ${esc(s.priority)}, ${esc(s.assigned_to)}, ${esc(s.assigned_at)}, ${esc(s.updated_at)}) ON CONFLICT (user_id) DO UPDATE SET display_name = EXCLUDED.display_name, picture_url = EXCLUDED.picture_url, mode = EXCLUDED.mode, reason = EXCLUDED.reason, unread_count = EXCLUDED.unread_count, last_message = EXCLUDED.last_message, last_message_at = EXCLUDED.last_message_at, department_tag = EXCLUDED.department_tag, priority = EXCLUDED.priority, assigned_to = EXCLUDED.assigned_to, assigned_at = EXCLUDED.assigned_at, updated_at = EXCLUDED.updated_at;`,
       );
     }
   }

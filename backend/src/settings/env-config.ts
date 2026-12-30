@@ -62,7 +62,9 @@ const envSchema = z.object({
   AI_ENABLED: boolFromEnv.default(true),
   AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(15000).default(6000),
 
-  // บัญชีผู้ดูแลระบบสำหรับเข้าหน้า /admin/
+  // บัญชีผู้ดูแลระบบสำหรับเข้าหน้า /admin/ (แยกสิทธิ์ Superadmin คุมระบบ กับ Admin พนักงานทั่วไป)
+  SUPERADMIN_USERNAME: z.string().min(1).default('Superadmin'),
+  SUPERADMIN_PASSWORD: z.string().min(4).default('Super@2569'),
   ADMIN_USERNAME: z.string().min(1).default('admin'),
   ADMIN_PASSWORD: z.string().min(4).default('kalasin-admin-change-me'),
   SESSION_SECRET: z

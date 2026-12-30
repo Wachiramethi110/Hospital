@@ -9,7 +9,7 @@ import { toBangkokDateTime } from '../../chatbot/thai-time/thai-clock.js';
 import type { ApiContext } from '../api-shared-context.js';
 
 export class HealthController {
-  constructor(private readonly ctx: Pick<ApiContext, 'db' | 'lineClient' | 'ai'>) {}
+  constructor(private readonly ctx: Pick<ApiContext, 'db' | 'lineClient' | 'ai' | 'webhookPool'>) {}
 
   /** GET /health — ตรวจว่า HTTP Server ตอบสนองปกติ */
   public getLiveness = async () => {
@@ -33,6 +33,7 @@ export class HealthController {
       aiConfigured: this.ctx.ai.isConfigured(),
       aiModel: this.ctx.ai.getActiveModel?.() ?? null,
       aiCircuitBreaker: this.ctx.ai.getCircuitStatus(),
+      concurrency: this.ctx.webhookPool.getStats(),
     });
   };
 }

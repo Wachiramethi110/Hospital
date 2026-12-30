@@ -10,7 +10,7 @@ export type ClinicCategory =
   | 'specialty'
   | 'support';
 
-export type AdminRole = 'admin' | 'staff';
+export type AdminRole = 'superadmin' | 'admin' | 'staff';
 
 /** ข้อมูลบัญชีผู้ดูแลระบบและเจ้าหน้าที่ (ตาราง admins — ไม่ส่งรหัสผ่านออกทาง API รายชื่อ) */
 export interface AdminPublicRecord {
@@ -135,6 +135,16 @@ export type PipelineStage =
 
 export type ChatSessionMode = 'BOT' | 'HUMAN';
 export type ChatMessageSender = 'user' | 'bot' | 'staff';
+export type ChatPriority = 'normal' | 'urgent';
+export type ChatDepartmentTag =
+  | 'นัดหมาย'
+  | 'ห้องบัตร'
+  | 'สิทธิ/ใบส่งตัว'
+  | 'ห้องยา/แล็บ'
+  | 'ทันตกรรม'
+  | 'ฝากครรภ์/เด็ก'
+  | 'อาการป่วย/คัดกรอง'
+  | 'ทั่วไป';
 
 export interface ChatSessionRecord {
   user_id: string;
@@ -142,6 +152,10 @@ export interface ChatSessionRecord {
   picture_url: string;
   mode: ChatSessionMode;
   reason: string;
+  department_tag: ChatDepartmentTag;
+  priority: ChatPriority;
+  assigned_to: string;
+  assigned_at: string | null;
   requested_at: string | null;
   expires_at: string | null;
   unread_count: number;

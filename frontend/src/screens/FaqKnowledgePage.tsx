@@ -221,7 +221,7 @@ export function KnowledgeView({
               setDraft(emptyFaqDraft());
               setModalOpen(true);
             }}
-            className="pressable inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-sm font-semibold text-white hover:bg-teal-500 dark:bg-teal-500 dark:text-zinc-950"
+            className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-sm font-semibold text-white hover:bg-teal-500 dark:bg-teal-500 dark:text-zinc-950"
           >
             <Plus className="h-4 w-4" />
             เพิ่ม FAQ
@@ -237,7 +237,7 @@ export function KnowledgeView({
               <button
                 type="button"
                 onClick={() => setCatFilter('all')}
-                className={`pressable rounded-xl px-3 py-1.5 text-sm font-medium ${
+                className={`transition active:scale-[0.98] disabled:active:scale-100 rounded-xl px-3 py-1.5 text-sm font-medium ${
                   catFilter === 'all'
                     ? 'bg-teal-500/15 font-semibold text-teal-700 dark:text-teal-300'
                     : 'text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-white/[0.06]'
@@ -250,7 +250,7 @@ export function KnowledgeView({
                   key={k}
                   type="button"
                   onClick={() => setCatFilter(k as FaqCategory)}
-                  className={`pressable rounded-xl px-3 py-1.5 text-sm font-medium ${
+                  className={`transition active:scale-[0.98] disabled:active:scale-100 rounded-xl px-3 py-1.5 text-sm font-medium ${
                     catFilter === k
                       ? 'bg-teal-500/15 font-semibold text-teal-700 dark:text-teal-300'
                       : 'text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-white/[0.06]'
@@ -263,7 +263,7 @@ export function KnowledgeView({
                 <button
                   type="button"
                   onClick={() => setCatFilter('unverified')}
-                  className={`pressable rounded-xl px-3 py-1.5 text-sm font-medium ${
+                  className={`transition active:scale-[0.98] disabled:active:scale-100 rounded-xl px-3 py-1.5 text-sm font-medium ${
                     catFilter === 'unverified'
                       ? 'bg-amber-500/20 font-semibold text-amber-700 dark:text-amber-300'
                       : 'text-amber-600 dark:text-amber-400'
@@ -294,7 +294,7 @@ export function KnowledgeView({
                     await onRefreshOverview();
                     onToast('ยืนยัน FAQ ทั้งหมดเรียบร้อย');
                   }}
-                  className="pressable inline-flex h-10 items-center gap-2 rounded-xl bg-amber-500/15 px-4 text-sm font-semibold text-amber-700 hover:bg-amber-500/25 dark:text-amber-300"
+                  className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-10 items-center gap-2 rounded-xl bg-amber-500/15 px-4 text-sm font-semibold text-amber-700 hover:bg-amber-500/25 dark:text-amber-300"
                 >
                   <CheckCircle2 className="h-4 w-4" />
                   ยืนยันทั้งหมด
@@ -330,7 +330,7 @@ export function KnowledgeView({
                           await onRefreshOverview();
                           onToast(!f.verified ? 'ยืนยัน FAQ แล้ว' : 'เปลี่ยนเป็นรอยืนยัน');
                         }}
-                        className={`pressable inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+                        className={`transition active:scale-[0.98] disabled:active:scale-100 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
                           f.verified
                             ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
                             : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
@@ -377,7 +377,7 @@ export function KnowledgeView({
                           });
                           setModalOpen(true);
                         }}
-                        className="pressable inline-flex h-8.5 items-center gap-1.5 rounded-xl border border-zinc-200 px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.09] dark:text-zinc-200 dark:hover:bg-white/[0.06]"
+                        className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-8.5 items-center gap-1.5 rounded-xl border border-zinc-200 px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.09] dark:text-zinc-200 dark:hover:bg-white/[0.06]"
                       >
                         <Edit3 className="h-3.5 w-3.5" />
                         แก้ไข
@@ -395,7 +395,7 @@ export function KnowledgeView({
                             onToast(err instanceof Error ? err.message : 'ลบ FAQ ไม่สำเร็จ');
                           }
                         }}
-                        className="pressable inline-flex h-8.5 w-8.5 items-center justify-center rounded-xl text-zinc-400 hover:bg-rose-500/10 hover:text-rose-500"
+                        className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-8.5 w-8.5 items-center justify-center rounded-xl text-zinc-400 hover:bg-rose-500/10 hover:text-rose-500"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -466,7 +466,7 @@ export function KnowledgeView({
                               });
                               setModalOpen(true);
                             }}
-                            className="pressable inline-flex h-9 items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 text-sm font-semibold text-white hover:bg-teal-500 dark:bg-teal-500 dark:text-zinc-950"
+                            className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-9 items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 text-sm font-semibold text-white hover:bg-teal-500 dark:bg-teal-500 dark:text-zinc-950"
                           >
                             <Plus className="h-4 w-4" />
                             สอนเป็น FAQ
@@ -486,7 +486,7 @@ export function KnowledgeView({
                                 onToast(err instanceof Error ? err.message : 'ปิดรายการไม่สำเร็จ');
                               }
                             }}
-                            className="pressable inline-flex h-9 items-center rounded-xl border border-zinc-200 px-3.5 text-sm text-zinc-500 hover:text-zinc-900 dark:border-white/10 dark:text-zinc-300"
+                            className="transition active:scale-[0.98] disabled:active:scale-100 inline-flex h-9 items-center rounded-xl border border-zinc-200 px-3.5 text-sm text-zinc-500 hover:text-zinc-900 dark:border-white/10 dark:text-zinc-300"
                           >
                             ปิดเรื่อง
                           </button>
@@ -508,7 +508,7 @@ export function KnowledgeView({
           onClick={() => setModalOpen(false)}
         >
           <div
-            className="modal-animate w-full max-w-xl rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/[0.1] dark:bg-[#14151b]"
+            className="animate-pop w-full max-w-xl rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/[0.1] dark:bg-[#14151b]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-5 flex items-center justify-between">
@@ -618,14 +618,14 @@ export function KnowledgeView({
                   <button
                     type="button"
                     onClick={() => setModalOpen(false)}
-                    className="pressable h-10 rounded-xl border border-zinc-200 px-5 font-medium dark:border-white/10"
+                    className="transition active:scale-[0.98] disabled:active:scale-100 h-10 rounded-xl border border-zinc-200 px-5 font-medium dark:border-white/10"
                   >
                     ยกเลิก
                   </button>
                   <button
                     type="submit"
                     disabled={saving}
-                    className="pressable h-10 rounded-xl bg-teal-600 px-6 font-semibold text-white hover:bg-teal-500 disabled:opacity-50 dark:bg-teal-500 dark:text-zinc-950"
+                    className="transition active:scale-[0.98] disabled:active:scale-100 h-10 rounded-xl bg-teal-600 px-6 font-semibold text-white hover:bg-teal-500 disabled:opacity-50 dark:bg-teal-500 dark:text-zinc-950"
                   >
                     {saving ? 'กำลังบันทึก...' : 'บันทึก FAQ'}
                   </button>

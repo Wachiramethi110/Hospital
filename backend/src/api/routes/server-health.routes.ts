@@ -9,7 +9,7 @@ import type { ApiContext } from '../api-shared-context.js';
 
 export function registerHealthRoutes(
   app: FastifyInstance,
-  ctx: Pick<ApiContext, 'db' | 'lineClient' | 'ai'>,
+  ctx: Pick<ApiContext, 'db' | 'lineClient' | 'ai' | 'webhookPool'>,
 ): void {
   const controller = new HealthController(ctx);
 

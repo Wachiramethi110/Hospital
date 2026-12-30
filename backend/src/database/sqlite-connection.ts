@@ -58,9 +58,9 @@ export class SqliteClient {
 
   private configurePragmas(): void {
     this.db.exec('PRAGMA foreign_keys = ON;');
-    this.db.exec('PRAGMA busy_timeout = 5000;');
+    this.db.exec('PRAGMA busy_timeout = 10000;'); // รอล็อกสูงสุด 10 วินาที กัน SQLITE_BUSY เมื่อมีแชทเข้าพร้อมกันจำนวนมาก
     this.db.exec('PRAGMA temp_store = MEMORY;');
-    this.db.exec('PRAGMA cache_size = -16000;'); // 16 MB in-RAM B-tree page cache
+    this.db.exec('PRAGMA cache_size = -32000;'); // 32 MB in-RAM B-tree page cache
     if (this.dbPath !== ':memory:') {
       this.db.exec('PRAGMA journal_mode = WAL;');
       this.db.exec('PRAGMA synchronous = NORMAL;');

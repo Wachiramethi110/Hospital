@@ -121,7 +121,9 @@ export class DashboardController {
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid settings payload' });
     }
-    return this.ctx.db.settings.setMany(parsed.data);
+    const updated = this.ctx.db.settings.setMany(parsed.data);
+    this.ctx.engine.refreshKnowledgeIndex();
+    return updated;
   };
 
   /** POST /admin/api/simulate — จำลองการสนทนากับบอทพร้อมโหมดข้ามวันเวลา (Time-Travel) */

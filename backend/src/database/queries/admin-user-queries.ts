@@ -49,12 +49,18 @@ export function verifyStoredPassword(storedPassword: string, inputPassword: stri
   return safeEqualStrings(storedPassword, inputPassword);
 }
 
+function normalizeAdminRole(role: string): AdminRole {
+  if (role === 'superadmin') return 'superadmin';
+  if (role === 'staff') return 'staff';
+  return 'admin';
+}
+
 function mapPublicAdmin(row: RawAdminRow): AdminPublicRecord {
   return {
     id: row.id,
     username: row.username,
     display_name: row.display_name || row.username,
-    role: row.role === 'staff' ? 'staff' : 'admin',
+    role: normalizeAdminRole(row.role),
     is_active: row.is_active === 1,
     last_login_at: row.last_login_at,
     created_at: row.created_at,
@@ -88,6 +94,14 @@ export class AdminRepository {
     return Number(row.cnt || 0);
   }
 
+  /** นับจำนวนบัญชี Superadmin ที่เปิดใช้งานอยู่ (ป้องกันระบบไร้ผู้ควบคุมสูงสุด) */
+  public countActiveSuperadmins(): number {
+    const row = this.client.db
+      .prepare("SELECT COUNT(*) AS cnt FROM admins WHERE role = 'superadmin' AND is_active = 1")
+      .get() as { cnt: number };
+    return Number(row.cnt || 0);
+  }
+
   /** สร้างบัญชีผู้ดูแลเริ่มต้นจาก .env เฉพาะเมื่อตาราง admins ยังว่างเปล่าเท่านั้น (ไม่เขียนทับรหัสที่แก้ใน DB แล้ว) */
   public ensureDefaultAdmin(defaultUsername: string, defaultPassword: string): void {
     if (this.countAll() > 0) return;
@@ -101,10 +115,40 @@ export class AdminRepository {
       .run(
         defaultUsername.trim() || 'Admin',
         defaultPassword,
-        'ผู้ดูแลระบบหลัก',
+        'เจ้าหน้าที่แอดมิน',
         nowIso,
         nowIso,
       );
+  }
+
+  /** สร้างบัญชี Superadmin เริ่มต้นเมื่อยังไม่มี Superadmin ที่เปิดใช้งานอยู่ในระบบ (คืน true หากมีการสร้างใหม่) */
+  public ensureDefaultSuperadmin(superUsername: string, superPassword: string): boolean {
+    if (this.countActiveSuperadmins() > 0) return false;
+    const cleanUser = superUsername.trim() || 'Superadmin';
+    const existing = this.getByUsername(cleanUser);
+    const nowIso = new Date().toISOString();
+
+    if (existing) {
+      this.client.db
+        .prepare("UPDATE admins SET role = 'superadmin', is_active = 1, updated_at = ? WHERE id = ?")
+        .run(nowIso, existing.id);
+      return true;
+    }
+
+    this.client.db
+      .prepare(
+        `INSERT INTO admins (
+          username, password, display_name, role, is_active, created_at, updated_at
+        ) VALUES (?, ?, ?, 'superadmin', 1, ?, ?)`,
+      )
+      .run(
+        cleanUser,
+        superPassword,
+        'ผู้ดูแลระบบสูงสุด (Superadmin)',
+        nowIso,
+        nowIso,
+      );
+    return true;
   }
 
   /** ดึงรายชื่อบัญชีทั้งหมด (แบบไม่แสดงรหัสผ่าน สำหรับส่งให้หน้าเว็บ Admin UI) */
@@ -215,8 +259,18 @@ export class AdminRepository {
 
     const nextActive =
       typeof input.is_active === 'boolean' ? (input.is_active ? 1 : 0) : currentRow.is_active;
+    const nextRole = input.role ?? normalizeAdminRole(currentRow.role);
+
     if (currentRow.is_active === 1 && nextActive === 0 && this.countActive() <= 1) {
       throw new Error('ไม่สามารถระงับบัญชีผู้ดูแลคนสุดท้ายที่เปิดใช้งานอยู่ได้');
+    }
+    if (
+      currentRow.role === 'superadmin' &&
+      currentRow.is_active === 1 &&
+      (nextActive === 0 || nextRole !== 'superadmin') &&
+      this.countActiveSuperadmins() <= 1
+    ) {
+      throw new Error('ไม่สามารถระงับหรือลดสิทธิ์ Superadmin คนสุดท้ายที่เปิดใช้งานอยู่ได้');
     }
 
     const nextPassword =
@@ -225,7 +279,6 @@ export class AdminRepository {
         : currentRow.password;
     const nextDisplayName =
       input.display_name !== undefined ? input.display_name.trim() : currentRow.display_name;
-    const nextRole = input.role ?? (currentRow.role === 'staff' ? 'staff' : 'admin');
     const nowIso = new Date().toISOString();
 
     this.client.db
@@ -248,6 +301,13 @@ export class AdminRepository {
 
     if (currentRow.is_active === 1 && this.countActive() <= 1) {
       throw new Error('ไม่สามารถลบบัญชีผู้ดูแลคนสุดท้ายที่เปิดใช้งานอยู่ได้');
+    }
+    if (
+      currentRow.role === 'superadmin' &&
+      currentRow.is_active === 1 &&
+      this.countActiveSuperadmins() <= 1
+    ) {
+      throw new Error('ไม่สามารถลบ Superadmin คนสุดท้ายที่เปิดใช้งานอยู่ได้');
     }
 
     const res = this.client.db.prepare('DELETE FROM admins WHERE id = ?').run(id);

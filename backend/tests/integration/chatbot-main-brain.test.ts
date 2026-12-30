@@ -53,7 +53,8 @@ describe('HybridBotEngine (Integration)', () => {
     expect(aiCalled).toBe(false);
 
     const msgs = renderPlanToLineMessages(out.plan);
-    expect(msgs[0]?.type).toBe('flex');
+    expect(msgs[0]?.type).toBe('text');
+    expect((msgs[0] as { text?: string }).text).toContain('1669');
   });
 
   it('routes Stage 1 real-time schedule queries accurately and attaches active announcements', async () => {

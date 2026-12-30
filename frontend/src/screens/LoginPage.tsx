@@ -8,9 +8,10 @@
 import React, { useState } from 'react';
 import { Activity, ArrowRight, Lock, Moon, ShieldCheck, Sun } from 'lucide-react';
 import { apiFetch } from '@/helpers/backend-api';
+import type { AdminRole } from '@/helpers/data-types';
 
 interface LoginScreenProps {
-  onSuccess: () => void;
+  onSuccess: (user: { username: string; display_name?: string; role: AdminRole }) => void;
   isDark: boolean;
   onToggleTheme: () => void;
 }
@@ -26,11 +27,20 @@ export function LoginScreen({ onSuccess, isDark, onToggleTheme }: LoginScreenPro
     setError('');
     setLoading(true);
     try {
-      await apiFetch('/admin/api/login', {
+      const res = await apiFetch<{
+        ok: boolean;
+        username: string;
+        display_name?: string;
+        role: AdminRole;
+      }>('/admin/api/login', {
         method: 'POST',
         body: JSON.stringify({ username: username.trim(), password }),
       });
-      onSuccess();
+      onSuccess({
+        username: res.username,
+        display_name: res.display_name,
+        role: res.role || 'admin',
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
     } finally {
@@ -48,7 +58,7 @@ export function LoginScreen({ onSuccess, isDark, onToggleTheme }: LoginScreenPro
       <button
         type="button"
         onClick={onToggleTheme}
-        className="pressable absolute top-6 right-6 inline-flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900 dark:border-white/[0.09] dark:bg-[#111216] dark:text-zinc-300 dark:hover:text-white"
+        className="transition active:scale-[0.98] disabled:active:scale-100 absolute top-6 right-6 inline-flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900 dark:border-white/[0.09] dark:bg-[#111216] dark:text-zinc-300 dark:hover:text-white"
         title="สลับโหมดสี"
       >
         {isDark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
@@ -112,7 +122,7 @@ export function LoginScreen({ onSuccess, isDark, onToggleTheme }: LoginScreenPro
           <button
             type="submit"
             disabled={loading}
-            className="pressable mt-1 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-teal-600 text-base font-semibold text-white hover:bg-teal-500 disabled:opacity-50 dark:bg-teal-500 dark:text-zinc-950 dark:hover:bg-teal-400"
+            className="transition active:scale-[0.98] disabled:active:scale-100 mt-1 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-teal-600 text-base font-semibold text-white hover:bg-teal-500 disabled:opacity-50 dark:bg-teal-500 dark:text-zinc-950 dark:hover:bg-teal-400"
           >
             <span>{loading ? 'กำลังตรวจสอบ...' : 'เข้าสู่ระบบ'}</span>
             {!loading && <ArrowRight className="h-5 w-5" />}

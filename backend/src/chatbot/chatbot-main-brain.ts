@@ -8,7 +8,7 @@
  */
 
 import type { DatabaseContext } from '../database/index.js';
-import type { AnnouncementRecord, PipelineStage } from '../database/database-types.js';
+import type { PipelineStage } from '../database/database-types.js';
 import type { AiResponder } from './ai-assistant/gemini-ai-helper.js';
 import { stripUnknownTag } from './ai-assistant/gemini-ai-helper.js';
 import {
@@ -26,6 +26,12 @@ import {
 } from './thai-time/thai-clock.js';
 import { parsePostbackData, routeTextIntent, type RoutedIntent } from './question-classifier.js';
 import type { BotReplyPlan, HybridEngineOutput, QuickReplyChip } from './reply-plan-types.js';
+import {
+  detectDepartmentTag,
+  evaluateAdminLiveAvailability,
+  shouldStartGuidedTriage,
+  SymptomPrevisitTriageManager,
+} from './triage/symptom-previsit-triage.js';
 
 const FAQ_HIGH_CONFIDENCE_SCORE = 3.5;
 const AI_MIN_ACCEPTABLE_CONFIDENCE = 0.45;
@@ -44,7 +50,15 @@ export interface HandleMessageInput {
 export class HybridBotEngine {
   public readonly scheduleEngine: ScheduleEngine;
   public readonly knowledgeIndex: KnowledgeIndex;
+  public readonly triageManager: SymptomPrevisitTriageManager;
   private readonly rateLimiter: SlidingWindowRateLimiter;
+
+  // แคชข้อมูลพื้นฐานและรายชื่อคลินิกใน RAM (อายุ 3 วินาที) ลดภาระการอ่าน SQLite ซ้ำเมื่อมีแชทเข้าพร้อมกันจำนวนมาก
+  private cachedSnapshot: {
+    profile: ReturnType<DatabaseContext['settings']['getProfile']>;
+    clinics: ReturnType<DatabaseContext['clinics']['listAll']>;
+    expiresAt: number;
+  } | null = null;
 
   constructor(
     private readonly db: DatabaseContext,
@@ -53,18 +67,34 @@ export class HybridBotEngine {
   ) {
     this.scheduleEngine = new ScheduleEngine(db);
     this.knowledgeIndex = new KnowledgeIndex(db);
+    this.triageManager = new SymptomPrevisitTriageManager();
     this.rateLimiter = new SlidingWindowRateLimiter(options?.rateLimitPerMin ?? 20, 60_000);
   }
 
   public refreshKnowledgeIndex(): void {
+    this.cachedSnapshot = null;
+    this.ai.clearCache?.();
     this.knowledgeIndex.rebuild();
+  }
+
+  private getHotContext() {
+    const nowMs = Date.now();
+    if (this.cachedSnapshot && this.cachedSnapshot.expiresAt > nowMs) {
+      return this.cachedSnapshot;
+    }
+    const fresh = {
+      profile: this.db.settings.getProfile(),
+      clinics: this.db.clinics.listAll(false),
+      expiresAt: nowMs + 3000,
+    };
+    this.cachedSnapshot = fresh;
+    return fresh;
   }
 
   public async handleInput(input: HandleMessageInput): Promise<HybridEngineOutput> {
     const startedAt = performance.now();
     const now = toBangkokDateTime(input.nowOverride ?? new Date());
-    const profile = this.db.settings.getProfile();
-    const clinics = this.db.clinics.listAll(false);
+    const { profile, clinics } = this.getHotContext();
 
     // Rate limit check for live LINE users (simulator skips or uses high limit)
     if (input.channel === 'line') {
@@ -104,6 +134,15 @@ export class HybridBotEngine {
     if (input.eventType === 'postback' || input.postbackData) {
       const data = input.postbackData ?? '';
       const routed = parsePostbackData(data, clinics, now, this.db.holidays);
+      // หากผู้ใช้กดเมนูอื่นที่ไม่ใช่ขั้นตอนคัดกรอง ให้ล้างเซสชันคัดกรองทันทีเพื่อไม่ให้ติดลูป
+      if (
+        routed.type !== 'TRIAGE_START' &&
+        routed.type !== 'TRIAGE_GROUP' &&
+        routed.type !== 'TRIAGE_DURATION' &&
+        routed.type !== 'TRIAGE_CANCEL'
+      ) {
+        this.triageManager.clear(input.userId);
+      }
       return this.executeRoutedIntent(input, `[postback] ${data}`, routed, 'STAGE_1_POSTBACK', now, startedAt);
     }
 
@@ -119,16 +158,21 @@ export class HybridBotEngine {
     // STAGE 0: Emergency Red-Flag Safety Guard (<5ms, ALWAYS active even in HUMAN mode!)
     const emergency = detectEmergency(queryText);
     if (emergency.isEmergency) {
+      this.triageManager.clear(input.userId);
       this.db.handover.appendMessage(input.userId, 'user', queryText, {
         incrementUnread: input.channel === 'line',
+      });
+      this.db.handover.updateRoomMeta(input.userId, {
+        department_tag: 'อาการป่วย/คัดกรอง',
+        priority: 'urgent',
       });
       const plan: BotReplyPlan = {
         kind: 'EMERGENCY',
         plainText: [
-          '🚨 แจ้งเตือนภาวะฉุกเฉิน!',
+          'แจ้งเตือนภาวะฉุกเฉิน',
           `หากมีอาการรุนแรง (${emergency.matchedKeywords.join(', ')}) กรุณาโทร 1669 เรียกรถพยาบาลฉุกเฉินทันที อย่ารอคำตอบในแชท`,
           `ห้องอุบัติเหตุและฉุกเฉิน (ER) ${profile.hospital_name} เปิดให้บริการตลอด 24 ชั่วโมง ทุกวันไม่เว้นวันหยุด`,
-          '💡 คำแนะนำเพื่อทีมแพทย์ฉุกเฉิน: ระหว่างรอรถพยาบาล งดให้น้ำหรืออาหารทางปาก และเตรียมบัตรประชาชนพร้อมซองยาประจำตัวของผู้ป่วยมาแจ้งแพทย์ห้องฉุกเฉิน',
+          'คำแนะนำระหว่างรอรถพยาบาล: งดให้น้ำหรืออาหารทางปาก และเตรียมบัตรประชาชนพร้อมซองยาประจำตัวผู้ป่วยมาแจ้งแพทย์ห้องฉุกเฉิน',
           `โทรโรงพยาบาล: ${profile.main_phone}`,
         ].join('\n'),
         profile,
@@ -136,8 +180,8 @@ export class HybridBotEngine {
         announcements: [],
         emergencyMatched: emergency.matchedKeywords,
         quickReplies: [
-          { label: '📞 เบอร์โทร & แผนที่', type: 'postback', data: 'action=contact' },
-          { label: '🟢 เช็คคลินิกเปิดตอนนี้', type: 'postback', data: 'action=open_now' },
+          { label: 'เบอร์โทรและแผนที่', type: 'postback', data: 'action=contact' },
+          { label: 'เช็คคลินิกเปิดตอนนี้', type: 'postback', data: 'action=open_now' },
         ],
       };
       return this.finalize(
@@ -161,19 +205,19 @@ export class HybridBotEngine {
       const plan: BotReplyPlan = {
         kind: 'WELCOME',
         plainText: [
-          `🔒 คำแนะนำด้านความปลอดภัยข้อมูลส่วนบุคคล (PDPA)`,
+          `คำแนะนำด้านความปลอดภัยข้อมูลส่วนบุคคล (PDPA)`,
           `ระบบตรวจพบข้อมูลที่อาจเป็น "${pdpaCheck.reasonTh}"`,
           `เพื่อความปลอดภัย กรุณาอย่าส่งเลขบัตรประชาชน เลข HN ภาพถ่ายบัตรประชาชน ผลตรวจ หรือข้อมูลสุขภาพเฉพาะบุคคลในห้องแชทสาธารณะ`,
-          `• หากต้องการตรวจสอบนัดหมาย ประวัติการรักษา หรือสิทธิเฉพาะบุคคล กรุณาติดต่อหน่วยงานโดยตรง โทร ${profile.main_phone}`,
-          `• หากมีอาการฉุกเฉินรุนแรง โทร ${profile.emergency_phone} ทันที`,
+          `- หากต้องการตรวจสอบนัดหมาย ประวัติการรักษา หรือสิทธิเฉพาะบุคคล กรุณาติดต่อหน่วยงานโดยตรง โทร ${profile.main_phone}`,
+          `- หากมีอาการฉุกเฉินรุนแรง โทร ${profile.emergency_phone} ทันที`,
         ].join('\n'),
         profile,
         now,
         announcements: [],
         quickReplies: [
-          { label: '📞 เบอร์โทรติดต่อ รพ.', type: 'postback', data: 'action=contact' },
-          { label: '🟢 เช็คเปิด-ปิดตอนนี้', type: 'postback', data: 'action=open_now' },
-          { label: '📋 ตารางคลินิก', type: 'postback', data: 'action=clinics_menu' },
+          { label: 'เบอร์โทรติดต่อ รพ.', type: 'postback', data: 'action=contact' },
+          { label: 'เช็คเปิด-ปิดตอนนี้', type: 'postback', data: 'action=open_now' },
+          { label: 'ตารางคลินิก', type: 'postback', data: 'action=clinics_menu' },
         ],
       };
       return this.finalize(
@@ -230,15 +274,63 @@ export class HybridBotEngine {
       };
     }
 
-    // Record user message for staff visibility & Admin live notification badge
+    // Record user message for staff visibility & Admin live notification badge + Auto-Tag department
     this.db.handover.appendMessage(input.userId, 'user', queryText, {
       incrementUnread: input.channel === 'line',
     });
+    const autoDept = detectDepartmentTag(queryText);
+    if (autoDept !== 'ทั่วไป') {
+      this.db.handover.updateRoomMeta(input.userId, { department_tag: autoDept });
+    }
 
     // STAGE 1: Deterministic Intent & Real-Time Schedule Engine
     const routed = routeTextIntent(queryText, clinics, now, this.db.holidays);
     if (routed.type !== 'UNROUTED') {
+      this.triageManager.clear(input.userId);
       return this.executeRoutedIntent(input, queryText, routed, 'STAGE_1_SCHEDULE', now, startedAt);
+    }
+
+    // STAGE 1.5: ตรวจสอบว่ากำลังอยู่ในขั้นตอนคัดกรองอาการ 2–3 ข้อหรือไม่ (หมดอายุใน 10 นาที หรือยกเลิกเมื่อถามเรื่องอื่น)
+    if (this.triageManager.getActive(input.userId, nowMs)) {
+      const stepReply = this.triageManager.handleStepAnswer({
+        userId: input.userId,
+        answerType: 'text',
+        value: queryText,
+        now,
+        nowMs,
+        clinics,
+        profile,
+        scheduleEngine: this.scheduleEngine,
+      });
+      if (stepReply?.handled) {
+        if (stepReply.isEmergencyEscalation) {
+          this.db.handover.updateRoomMeta(input.userId, {
+            department_tag: 'อาการป่วย/คัดกรอง',
+            priority: 'urgent',
+          });
+        }
+        const plan: BotReplyPlan = {
+          kind: stepReply.isEmergencyEscalation ? 'EMERGENCY' : 'WELCOME',
+          plainText: stepReply.plainText,
+          profile,
+          now,
+          announcements: [],
+          relatedClinic: stepReply.relatedClinic ?? null,
+          quickReplies: stepReply.quickReplies,
+        };
+        return this.finalize(
+          input,
+          queryText,
+          stepReply.isEmergencyEscalation ? 'STAGE_0_EMERGENCY' : 'STAGE_1_SCHEDULE',
+          stepReply.intent,
+          1,
+          false,
+          startedAt,
+          plan,
+        );
+      }
+      // ผู้ป่วยเปลี่ยนไปพิมพ์ถามเรื่องอื่น -> ล้างขั้นตอนคัดกรองอัตโนมัติแล้วตอบเรื่องใหม่ต่อทันที
+      this.triageManager.clear(input.userId);
     }
 
     // STAGE 2: High-Confidence Verified FAQ Search (Thai Segmenter + BM25)
@@ -273,6 +365,30 @@ export class HybridBotEngine {
         'STAGE_2_FAQ',
         `FAQ_${topFaq.faq.id}`,
         Number(confidence.toFixed(2)),
+        false,
+        startedAt,
+        plan,
+      );
+    }
+
+    // STAGE 2.5: เริ่มขั้นตอนคัดกรองอาการเบื้องต้น 2–3 ข้อ (พร้อมเช็กลิสต์เตรียมพบแพทย์) สำหรับคำถามอาการทั่วไป
+    if (shouldStartGuidedTriage(queryText)) {
+      this.db.handover.updateRoomMeta(input.userId, { department_tag: 'อาการป่วย/คัดกรอง' });
+      const triageStart = this.triageManager.start(input.userId, queryText, nowMs);
+      const plan: BotReplyPlan = {
+        kind: 'WELCOME',
+        plainText: triageStart.plainText,
+        profile,
+        now,
+        announcements: [],
+        quickReplies: triageStart.quickReplies,
+      };
+      return this.finalize(
+        input,
+        queryText,
+        'STAGE_1_SCHEDULE',
+        triageStart.intent,
+        0.95,
         false,
         startedAt,
         plan,
@@ -373,23 +489,23 @@ export class HybridBotEngine {
 
     const fallbackText = [
       fallbackLead,
-      `📞 สอบถามประชาสัมพันธ์โดยตรง: ${profile.main_phone} (คลินิกนอกเวลา SMC ต่อ 2812)`,
-      `🔒 ขณะนี้ระบบให้ข้อมูลบริการทั่วไปเท่านั้น กรุณาอย่าส่งเลขบัตรประชาชน HN หรือข้อมูลสุขภาพส่วนบุคคลในห้องแชท หากฉุกเฉินโทร ${profile.emergency_phone}` +
+      `สอบถามประชาสัมพันธ์โดยตรง: ${profile.main_phone} (คลินิกนอกเวลา SMC ต่อ 2812)`,
+      `ขณะนี้ระบบให้ข้อมูลบริการทั่วไปเท่านั้น กรุณาอย่าส่งเลขบัตรประชาชน HN หรือข้อมูลสุขภาพส่วนบุคคลในห้องแชท หากฉุกเฉินโทร ${profile.emergency_phone}` +
         nearMatchHint,
-    ].join('\n');
+    ].join('\n\n');
 
     const fallbackChips: QuickReplyChip[] = [];
     if (topFaq && topFaq.score >= 1.2) {
       fallbackChips.push({
-        label: topFaq.faq.question_th.slice(0, 18) + '..',
+        label: topFaq.faq.question_th.replace(/^\[หมวด\s*\d+\]\s*/u, '').slice(0, 18) + '..',
         type: 'postback',
         data: `action=faq&id=${topFaq.faq.id}`,
       });
     }
     fallbackChips.push(
-      { label: '💬 คุยกับเจ้าหน้าที่', type: 'postback', data: 'action=start_human_chat' },
-      { label: '🟢 เช็คเปิด-ปิดตอนนี้', type: 'postback', data: 'action=open_now' },
-      { label: '📅 ตารางคลินิกทั้งหมด', type: 'postback', data: 'action=clinics_menu' },
+      { label: 'คุยกับเจ้าหน้าที่', type: 'postback', data: 'action=start_human_chat' },
+      { label: 'เช็คเปิด-ปิดตอนนี้', type: 'postback', data: 'action=open_now' },
+      { label: 'ตารางคลินิกทั้งหมด', type: 'postback', data: 'action=clinics_menu' },
     );
 
     const plan: BotReplyPlan = {
@@ -423,8 +539,7 @@ export class HybridBotEngine {
     now: BangkokDateTime,
     startedAt: number,
   ): Promise<HybridEngineOutput> {
-    const profile = this.db.settings.getProfile();
-    const clinics = this.db.clinics.listAll(false);
+    const { profile, clinics } = this.getHotContext();
 
     switch (routed.type) {
       case 'WELCOME': {
@@ -457,10 +572,10 @@ export class HybridBotEngine {
           announcements,
           snapshot,
           quickReplies: [
-            { label: '📅 ตารางพรุ่งนี้', type: 'postback', data: 'action=day&hint=พรุ่งนี้' },
-            { label: '🌙 คลินิกนอกเวลา SMC', type: 'postback', data: 'action=clinic&id=smc' },
-            { label: '📋 ดูคลินิกทั้งหมด', type: 'postback', data: 'action=clinics_menu' },
-            { label: '📞 เบอร์โทร & แผนที่', type: 'postback', data: 'action=contact' },
+            { label: 'ตารางพรุ่งนี้', type: 'postback', data: 'action=day&hint=พรุ่งนี้' },
+            { label: 'คลินิกนอกเวลา SMC', type: 'postback', data: 'action=clinic&id=smc' },
+            { label: 'ดูคลินิกทั้งหมด', type: 'postback', data: 'action=clinics_menu' },
+            { label: 'เบอร์โทรและแผนที่', type: 'postback', data: 'action=contact' },
           ],
         };
         return this.finalize(input, queryLabel, stage, 'CHECK_OPEN_NOW', 1, false, startedAt, plan);
@@ -504,10 +619,10 @@ export class HybridBotEngine {
           clinicResult: result,
           dateLabelTh: routed.time.labelTh,
           quickReplies: [
-            { label: '🟢 เช็คเปิด-ปิดตอนนี้', type: 'postback', data: 'action=open_now' },
-            { label: '📅 ดูตารางพรุ่งนี้', type: 'postback', data: `action=clinic&id=${routed.clinic.id}&day=พรุ่งนี้` },
-            { label: '📋 คลินิกอื่นทั้งหมด', type: 'postback', data: 'action=clinics_menu' },
-            { label: '📞 โทร รพ.', type: 'postback', data: 'action=contact' },
+            { label: 'เช็คเปิด-ปิดตอนนี้', type: 'postback', data: 'action=open_now' },
+            { label: 'ดูตารางพรุ่งนี้', type: 'postback', data: `action=clinic&id=${routed.clinic.id}&day=พรุ่งนี้` },
+            { label: 'คลินิกอื่นทั้งหมด', type: 'postback', data: 'action=clinics_menu' },
+            { label: 'เบอร์โทร รพ.', type: 'postback', data: 'action=contact' },
           ],
         };
         return this.finalize(
@@ -544,9 +659,9 @@ export class HybridBotEngine {
             secondSnapshot: sunSnap,
             dateLabelTh: routed.time.labelTh,
             quickReplies: [
-              { label: '🟢 เปิดตอนนี้ไหม', type: 'postback', data: 'action=open_now' },
-              { label: '🌙 รายละเอียด SMC', type: 'postback', data: 'action=clinic&id=smc' },
-              { label: '🗓️ วันหยุดราชการ', type: 'postback', data: 'action=holidays' },
+              { label: 'เปิดตอนนี้ไหม', type: 'postback', data: 'action=open_now' },
+              { label: 'รายละเอียด SMC', type: 'postback', data: 'action=clinic&id=smc' },
+              { label: 'วันหยุดราชการ', type: 'postback', data: 'action=holidays' },
             ],
           };
           return this.finalize(input, queryLabel, stage, 'WEEKEND_OVERVIEW', 1, false, startedAt, plan);
@@ -581,10 +696,10 @@ export class HybridBotEngine {
           snapshot,
           dateLabelTh: routed.time.labelTh,
           quickReplies: [
-            { label: '🟢 เปิดตอนนี้ไหม', type: 'postback', data: 'action=open_now' },
-            { label: '🌙 คลินิกนอกเวลา SMC', type: 'postback', data: 'action=clinic&id=smc' },
-            { label: '🗓️ วันหยุดราชการ', type: 'postback', data: 'action=holidays' },
-            { label: '📋 คลินิกทั้งหมด', type: 'postback', data: 'action=clinics_menu' },
+            { label: 'เปิดตอนนี้ไหม', type: 'postback', data: 'action=open_now' },
+            { label: 'คลินิกนอกเวลา SMC', type: 'postback', data: 'action=clinic&id=smc' },
+            { label: 'วันหยุดราชการ', type: 'postback', data: 'action=holidays' },
+            { label: 'คลินิกทั้งหมด', type: 'postback', data: 'action=clinics_menu' },
           ],
         };
         return this.finalize(input, queryLabel, stage, 'DAY_OVERVIEW', 1, false, startedAt, plan);
@@ -601,10 +716,10 @@ export class HybridBotEngine {
           announcements,
           clinicsList: clinics,
           quickReplies: [
-            { label: '🟢 เปิดตอนนี้ไหม', type: 'postback', data: 'action=open_now' },
-            { label: '🦷 ทันตกรรม', type: 'postback', data: 'action=clinic&id=dental' },
-            { label: '🤰 ฝากครรภ์', type: 'postback', data: 'action=clinic&id=anc' },
-            { label: '🌙 นอกเวลา SMC', type: 'postback', data: 'action=clinic&id=smc' },
+            { label: 'เปิดตอนนี้ไหม', type: 'postback', data: 'action=open_now' },
+            { label: 'ทันตกรรม', type: 'postback', data: 'action=clinic&id=dental' },
+            { label: 'ฝากครรภ์', type: 'postback', data: 'action=clinic&id=anc' },
+            { label: 'นอกเวลา SMC', type: 'postback', data: 'action=clinic&id=smc' },
           ],
         };
         return this.finalize(input, queryLabel, stage, 'CLINICS_MENU', 1, false, startedAt, plan);
@@ -632,9 +747,9 @@ export class HybridBotEngine {
           announcements,
           holidays: upcoming,
           quickReplies: [
-            { label: '🟢 เช็คเปิด-ปิดตอนนี้', type: 'postback', data: 'action=open_now' },
-            { label: '📅 ตารางพรุ่งนี้', type: 'postback', data: 'action=day&hint=พรุ่งนี้' },
-            { label: '📞 เบอร์โทร รพ.', type: 'postback', data: 'action=contact' },
+            { label: 'เช็คเปิด-ปิดตอนนี้', type: 'postback', data: 'action=open_now' },
+            { label: 'ตารางพรุ่งนี้', type: 'postback', data: 'action=day&hint=พรุ่งนี้' },
+            { label: 'เบอร์โทร รพ.', type: 'postback', data: 'action=contact' },
           ],
         };
         return this.finalize(input, queryLabel, stage, 'HOLIDAYS_LIST', 1, false, startedAt, plan);
@@ -656,9 +771,9 @@ export class HybridBotEngine {
           now,
           announcements,
           quickReplies: [
-            { label: '🟢 เปิดตอนนี้ไหม', type: 'postback', data: 'action=open_now' },
-            { label: '📋 ตารางคลินิก', type: 'postback', data: 'action=clinics_menu' },
-            { label: '🗓️ วันหยุดราชการ', type: 'postback', data: 'action=holidays' },
+            { label: 'เปิดตอนนี้ไหม', type: 'postback', data: 'action=open_now' },
+            { label: 'ตารางคลินิก', type: 'postback', data: 'action=clinics_menu' },
+            { label: 'วันหยุดราชการ', type: 'postback', data: 'action=holidays' },
           ],
         };
         return this.finalize(input, queryLabel, stage, 'CONTACT', 1, false, startedAt, plan);
@@ -670,16 +785,16 @@ export class HybridBotEngine {
           const plan: BotReplyPlan = {
             kind: 'HUMAN_CHAT_STARTED',
             plainText: [
-              `👩‍⚕️ แชทของคุณกำลังเชื่อมต่อกับเจ้าหน้าที่ ${profile.hospital_name} อยู่แล้วครับ`,
-              'สามารถพิมพ์ข้อความเพิ่มเติมไว้ได้เลย เจ้าหน้าที่จะเข้ามาตอบกลับโดยตรง หรือกดปุ่มด้านล่างหากต้องการกลับไปใช้บอทอัตโนมัติครับ',
-            ].join('\n'),
+              `แชทของคุณกำลังเชื่อมต่อกับเจ้าหน้าที่ ${profile.hospital_name} อยู่แล้วครับ`,
+              'สามารถพิมพ์ข้อความเพิ่มเติมไว้ได้เลย เจ้าหน้าที่จะเข้ามาตอบกลับโดยตรง หรือกดปุ่มด้านล่างเพื่อกลับไปใช้ระบบตอบอัตโนมัติครับ',
+            ].join('\n\n'),
             profile,
             now,
             announcements: [],
             needsHumanHandover: true,
             quickReplies: [
-              { label: '🤖 กลับไปใช้บอท', type: 'postback', data: 'action=resume_bot' },
-              { label: '🟢 เช็คเปิด-ปิดตอนนี้', type: 'postback', data: 'action=open_now' },
+              { label: 'กลับไปใช้บอท', type: 'postback', data: 'action=resume_bot' },
+              { label: 'เช็คเปิด-ปิดตอนนี้', type: 'postback', data: 'action=open_now' },
             ],
           };
           return this.finalize(
@@ -698,20 +813,22 @@ export class HybridBotEngine {
         const plan: BotReplyPlan = {
           kind: 'HANDOVER',
           plainText: [
-            `ช่องทางฉุกเฉินและติดต่อเจ้าหน้าที่ ${profile.hospital_name}:`,
-            `• 🚑 อุบัติเหตุ/ฉุกเฉินวิกฤต 24 ชม.: โทร ${profile.emergency_phone}`,
-            `• 📞 ประชาสัมพันธ์/สอบถามทั่วไป: ${profile.main_phone} หรือ ${profile.alt_phone}`,
-            `• 🌙 คลินิกพิเศษนอกเวลา (SMC): ${profile.smc_phone}`,
-            '\nหากต้องการพิมพ์สอบถามเพื่อให้เจ้าหน้าที่มาตอบในแชทนี้โดยตรง กดปุ่ม "💬 คุยกับเจ้าหน้าที่ในแชทนี้" ด้านล่างได้เลยครับ',
-          ].join('\n'),
+            `ช่องทางฉุกเฉินและติดต่อเจ้าหน้าที่ ${profile.hospital_name}`,
+            [
+              `- อุบัติเหตุ/ฉุกเฉินวิกฤต 24 ชม.: โทร ${profile.emergency_phone}`,
+              `- ประชาสัมพันธ์/สอบถามทั่วไป: ${profile.main_phone} หรือ ${profile.alt_phone}`,
+              `- คลินิกพิเศษนอกเวลา (SMC): ${profile.smc_phone}`,
+            ].join('\n'),
+            'หากต้องการพิมพ์สอบถามเพื่อให้เจ้าหน้าที่มาตอบในแชทนี้โดยตรง กดปุ่ม "คุยกับเจ้าหน้าที่" ด้านล่างได้เลยครับ',
+          ].join('\n\n'),
           profile,
           now,
           announcements,
           needsHumanHandover: true,
           quickReplies: [
-            { label: '💬 คุยกับเจ้าหน้าที่', type: 'postback', data: 'action=start_human_chat' },
-            { label: '🟢 เช็คเปิด-ปิดตอนนี้', type: 'postback', data: 'action=open_now' },
-            { label: '📞 เบอร์โทร & แผนที่', type: 'postback', data: 'action=contact' },
+            { label: 'คุยกับเจ้าหน้าที่', type: 'postback', data: 'action=start_human_chat' },
+            { label: 'เช็คเปิด-ปิดตอนนี้', type: 'postback', data: 'action=open_now' },
+            { label: 'เบอร์โทรและแผนที่', type: 'postback', data: 'action=contact' },
           ],
         };
         return this.finalize(input, queryLabel, stage, 'HUMAN_HANDOVER_MENU', 1, false, startedAt, plan);
@@ -720,11 +837,9 @@ export class HybridBotEngine {
       case 'START_HUMAN_CHAT': {
         const nowMs = (input.nowOverride ?? new Date()).getTime();
         const isPostback = queryLabel.startsWith('[postback]');
-        this.db.handover.setMode(input.userId, 'HUMAN', {
-          reason: isPostback ? 'ผู้ใช้กดปุ่มขอคุยกับเจ้าหน้าที่' : queryLabel,
-          ttlMinutes: 120,
-          nowMs,
-        });
+        const allSettings = this.db.settings.getAll();
+        const liveAvail = evaluateAdminLiveAvailability(allSettings, now, this.db.holidays);
+
         if (isPostback) {
           this.db.handover.appendMessage(
             input.userId,
@@ -734,23 +849,149 @@ export class HybridBotEngine {
           );
         }
 
+        // นอกเวลาทำการเจ้าหน้าที่แชทสด: แจ้งเวลาชัดเจน, เปิดรับฝากข้อความไว้ให้เจ้าหน้าที่ช่วงเช้า, และคงโหมดบอทให้ตอบคำถามทั่วไปได้ต่อ
+        if (!liveAvail.isOnline) {
+          const plan: BotReplyPlan = {
+            kind: 'HANDOVER',
+            plainText: [
+              `ขณะนี้นอกเวลาทำการของเจ้าหน้าที่แชทสด ${profile.hospital_name}`,
+              `${liveAvail.reasonTh}`,
+              `เวลาทำการเจ้าหน้าที่แชทสด: ${liveAvail.hoursLabelTh}`,
+              [
+                'ช่องทางติดต่อเร่งด่วนนอกเวลา:',
+                `- อุบัติเหตุ/ฉุกเฉิน 24 ชม.: โทร ${profile.emergency_phone}`,
+                `- คลินิกพิเศษนอกเวลา (SMC): โทร ${profile.smc_phone}`,
+                `- ประชาสัมพันธ์โรงพยาบาล: โทร ${profile.main_phone}`,
+              ].join('\n'),
+              'คุณสามารถพิมพ์คำถามหรือรายละเอียดฝากไว้ได้ หรือยังสามารถสอบถามเวลาเปิด-ปิด ตารางคลินิก และคัดกรองอาการเบื้องต้นกับระบบอัตโนมัติได้ตลอด 24 ชม. ครับ',
+            ].join('\n\n'),
+            profile,
+            now,
+            announcements: [],
+            needsHumanHandover: false,
+            quickReplies: [
+              { label: 'คัดกรองอาการเบื้องต้น', type: 'postback', data: 'action=triage_start' },
+              { label: 'เปิดอยู่ตอนนี้ไหม', type: 'postback', data: 'action=open_now' },
+              { label: 'คลินิกนอกเวลา SMC', type: 'postback', data: 'action=clinic&id=smc' },
+              { label: 'เบอร์โทรและแผนที่', type: 'postback', data: 'action=contact' },
+            ],
+          };
+          return this.finalize(
+            input,
+            queryLabel,
+            'STAGE_1_SCHEDULE',
+            'HUMAN_AFTER_HOURS_NOTICE',
+            1,
+            false,
+            startedAt,
+            plan,
+          );
+        }
+
+        this.db.handover.setMode(input.userId, 'HUMAN', {
+          reason: isPostback ? 'ผู้ใช้กดปุ่มขอคุยกับเจ้าหน้าที่' : queryLabel,
+          ttlMinutes: 120,
+          nowMs,
+        });
+
         const plan: BotReplyPlan = {
           kind: 'HUMAN_CHAT_STARTED',
           plainText: [
-            `👩‍⚕️ เชื่อมต่อคิวเจ้าหน้าที่ ${profile.hospital_name} เรียบร้อยแล้วครับ`,
-            'กรุณาพิมพ์คำถามหรือรายละเอียดทิ้งไว้ได้เลย บอทจะหยุดตอบอัตโนมัติชั่วคราวเพื่อให้พนักงานมาตอบคุณโดยตรงครับ',
-            `\n(กรณีเร่งด่วน โทร ${profile.main_phone} หรือฉุกเฉินโทร ${profile.emergency_phone})`,
-          ].join('\n'),
+            `เชื่อมต่อคิวเจ้าหน้าที่ ${profile.hospital_name} เรียบร้อยแล้วครับ`,
+            'กรุณาพิมพ์คำถามหรือรายละเอียดทิ้งไว้ได้เลย ระบบตอบอัตโนมัติจะพักชั่วคราวเพื่อให้เจ้าหน้าที่มาตอบคุณโดยตรงครับ',
+            `กรณีเร่งด่วน โทร ${profile.main_phone} หรือฉุกเฉินโทร ${profile.emergency_phone}`,
+          ].join('\n\n'),
           profile,
           now,
           announcements: [],
           needsHumanHandover: true,
           quickReplies: [
-            { label: '🤖 กลับไปใช้บอท', type: 'postback', data: 'action=resume_bot' },
-            { label: '🟢 เช็คเปิด-ปิดตอนนี้', type: 'postback', data: 'action=open_now' },
+            { label: 'กลับไปใช้บอท', type: 'postback', data: 'action=resume_bot' },
+            { label: 'เช็คเปิด-ปิดตอนนี้', type: 'postback', data: 'action=open_now' },
           ],
         };
         return this.finalize(input, queryLabel, 'HUMAN_HANDOVER', 'START_HUMAN_CHAT', 1, false, startedAt, plan);
+      }
+
+      case 'TRIAGE_START': {
+        const nowMs = (input.nowOverride ?? new Date()).getTime();
+        const symptom = routed.symptomText || 'อาการป่วยทั่วไป';
+        this.db.handover.updateRoomMeta(input.userId, { department_tag: 'อาการป่วย/คัดกรอง' });
+        const step = this.triageManager.start(input.userId, symptom, nowMs);
+        const plan: BotReplyPlan = {
+          kind: 'WELCOME',
+          plainText: step.plainText,
+          profile,
+          now,
+          announcements: [],
+          quickReplies: step.quickReplies,
+        };
+        return this.finalize(input, queryLabel, stage, step.intent, 1, false, startedAt, plan);
+      }
+
+      case 'TRIAGE_GROUP':
+      case 'TRIAGE_DURATION': {
+        const nowMs = (input.nowOverride ?? new Date()).getTime();
+        const step = this.triageManager.handleStepAnswer({
+          userId: input.userId,
+          answerType: routed.type === 'TRIAGE_GROUP' ? 'group' : 'duration',
+          value: routed.value,
+          now,
+          nowMs,
+          clinics,
+          profile,
+          scheduleEngine: this.scheduleEngine,
+        });
+        if (!step) {
+          const restarted = this.triageManager.start(input.userId, 'อาการป่วยทั่วไป', nowMs);
+          const plan: BotReplyPlan = {
+            kind: 'WELCOME',
+            plainText: restarted.plainText,
+            profile,
+            now,
+            announcements: [],
+            quickReplies: restarted.quickReplies,
+          };
+          return this.finalize(input, queryLabel, stage, restarted.intent, 1, false, startedAt, plan);
+        }
+        if (step.isEmergencyEscalation) {
+          this.db.handover.updateRoomMeta(input.userId, {
+            department_tag: 'อาการป่วย/คัดกรอง',
+            priority: 'urgent',
+          });
+        }
+        const plan: BotReplyPlan = {
+          kind: step.isEmergencyEscalation ? 'EMERGENCY' : 'WELCOME',
+          plainText: step.plainText,
+          profile,
+          now,
+          announcements: [],
+          relatedClinic: step.relatedClinic ?? null,
+          quickReplies: step.quickReplies,
+        };
+        return this.finalize(
+          input,
+          queryLabel,
+          step.isEmergencyEscalation ? 'STAGE_0_EMERGENCY' : stage,
+          step.intent,
+          1,
+          false,
+          startedAt,
+          plan,
+        );
+      }
+
+      case 'TRIAGE_CANCEL': {
+        this.triageManager.clear(input.userId);
+        const plan: BotReplyPlan = {
+          kind: 'WELCOME',
+          plainText: 'ยกเลิกขั้นตอนคัดกรองแล้วครับ สามารถพิมพ์สอบถามเวลาเปิด-ปิดหรือบริการอื่นๆ ได้ทันทีครับ',
+          profile,
+          now,
+          announcements: [],
+          quickReplies: this.defaultQuickReplies(),
+        };
+        return this.finalize(input, queryLabel, stage, 'TRIAGE_CANCELLED', 1, false, startedAt, plan);
       }
 
       case 'RESUME_BOT': {
@@ -761,7 +1002,7 @@ export class HybridBotEngine {
         });
         const plan: BotReplyPlan = {
           kind: 'BOT_RESUMED',
-          plainText: `🤖 เปิดใช้งานบอทผู้ช่วย ${profile.hospital_name} เรียบร้อยแล้วครับ สามารถกดเมนูหรือพิมพ์ถามเวลาเปิด-ปิดและข้อมูลคลินิกได้ทันทีครับ`,
+          plainText: `เปิดใช้งานระบบตอบอัตโนมัติ ${profile.hospital_name} เรียบร้อยแล้วครับ สามารถเลือกเมนูหรือพิมพ์สอบถามเวลาเปิด-ปิดและข้อมูลคลินิกได้ทันทีครับ`,
           profile,
           now,
           announcements: [],
@@ -833,13 +1074,15 @@ export class HybridBotEngine {
     return {
       kind: 'WELCOME',
       plainText: [
-        `สวัสดีค่ะ ขอบคุณที่ติดต่อ${profile.hospital_name}`,
-        'กรุณาเลือกหัวข้อจากเมนู หรือพิมพ์คำถามเกี่ยวกับบริการทั่วไป (ครอบคลุม 27 หมวดบริการ) เช่น:',
-        '• เวลาเปิดบริการ วันหยุด และตารางคลินิกเฉพาะทาง',
-        '• นัดหมาย เลื่อนนัด ห้องบัตร สิทธิรักษา ใบส่งตัว และการเงิน',
-        '• ห้องยา ห้องแล็บ เอกซเรย์ ตรวจสุขภาพ ใบรับรองแพทย์ และหมอพร้อม',
-        `\n🔒 ขณะนี้ระบบให้ข้อมูลทั่วไปเท่านั้น กรุณาอย่าส่งเลขบัตรประชาชน HN ภาพบัตรประชาชน หรือข้อมูลสุขภาพส่วนบุคคลในห้องแชท หากฉุกเฉินโทร ${profile.emergency_phone} ทันที`,
-      ].join('\n'),
+        `สวัสดีค่ะ ยินดีต้อนรับสู่ ${profile.hospital_name}`,
+        [
+          'สามารถเลือกหัวข้อจากเมนู หรือพิมพ์คำถามเกี่ยวกับบริการโรงพยาบาลได้เลยค่ะ เช่น',
+          '- เวลาเปิดบริการ วันหยุด และตารางคลินิกเฉพาะทาง',
+          '- นัดหมาย เลื่อนนัด ห้องบัตร สิทธิรักษา ใบส่งตัว และการเงิน',
+          '- ห้องยา ห้องแล็บ เอกซเรย์ ตรวจสุขภาพ ใบรับรองแพทย์ และหมอพร้อม',
+        ].join('\n'),
+        `เพื่อความปลอดภัยข้อมูลส่วนบุคคล กรุณาอย่าส่งเลขบัตรประชาชน HN ภาพถ่ายบัตร หรือข้อมูลสุขภาพเฉพาะบุคคลในห้องแชท หากมีอาการฉุกเฉินโทร ${profile.emergency_phone} ทันที`,
+      ].join('\n\n'),
       profile,
       now,
       announcements,
@@ -849,10 +1092,10 @@ export class HybridBotEngine {
 
   private defaultQuickReplies(): QuickReplyChip[] {
     return [
-      { label: '🟢 เปิดอยู่ตอนนี้ไหม', type: 'postback', data: 'action=open_now' },
-      { label: '📅 ตารางพรุ่งนี้', type: 'postback', data: 'action=day&hint=พรุ่งนี้' },
-      { label: '🌙 คลินิกนอกเวลา SMC', type: 'postback', data: 'action=clinic&id=smc' },
-      { label: '🗓️ วันหยุดราชการ', type: 'postback', data: 'action=holidays' },
+      { label: 'เปิดอยู่ตอนนี้ไหม', type: 'postback', data: 'action=open_now' },
+      { label: 'คัดกรองอาการเบื้องต้น', type: 'postback', data: 'action=triage_start' },
+      { label: 'คลินิกนอกเวลา SMC', type: 'postback', data: 'action=clinic&id=smc' },
+      { label: 'วันหยุดราชการ', type: 'postback', data: 'action=holidays' },
     ];
   }
 
@@ -860,14 +1103,14 @@ export class HybridBotEngine {
     const chips: QuickReplyChip[] = [];
     if (relatedClinicId) {
       chips.push({
-        label: '🕒 เช็คเวลาคลินิกนี้',
+        label: 'เช็คเวลาคลินิกนี้',
         type: 'postback',
         data: `action=clinic&id=${relatedClinicId}`,
       });
     }
     chips.push(
-      { label: '🟢 เปิดตอนนี้ไหม', type: 'postback', data: 'action=open_now' },
-      { label: '📞 เบอร์โทร & แผนที่', type: 'postback', data: 'action=contact' },
+      { label: 'เปิดตอนนี้ไหม', type: 'postback', data: 'action=open_now' },
+      { label: 'เบอร์โทรและแผนที่', type: 'postback', data: 'action=contact' },
     );
     return chips;
   }
@@ -942,14 +1185,4 @@ export class HybridBotEngine {
       plan,
     };
   }
-}
-
-export function formatAnnouncementsBlock(announcements: AnnouncementRecord[]): string {
-  if (announcements.length === 0) return '';
-  return announcements
-    .map((a) => {
-      const prefix = a.severity === 'urgent' ? '🚨 ประกาศด่วน' : a.severity === 'warning' ? '⚠️ ประกาศสำคัญ' : '📢 ประกาศ';
-      return `${prefix}: ${a.title_th} — ${a.body_th}`;
-    })
-    .join('\n');
 }

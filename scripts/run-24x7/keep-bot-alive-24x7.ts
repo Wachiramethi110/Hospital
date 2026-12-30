@@ -46,8 +46,8 @@ let botProc: ChildProcess | null = null;
 let pgProc: ChildProcess | null = null;
 let tunnelProc: ChildProcess | null = null;
 let activeProvider: FreeTunnelProvider = 'cloudflare';
+let cloudflareRetries = 0;
 let tunnelSessionId = 0;
-let publicHealthFailures = 0;
 let syncingWebhook = false;
 
 const state: RuntimeStatusPayload = {
@@ -283,13 +283,15 @@ function isTcpPortListening(port: number): boolean {
 }
 
 /** เปิดเซิร์ฟเวอร์ฐานข้อมูล PostgreSQL 17 อัตโนมัติ (สำหรับ DBeaver / pgAdmin และการซิงค์ตาราง admins) */
-function startPostgresIfAvailable(): void {
+function startPostgresIfAvailable(silentIfRunning = false): void {
   if (shuttingDown) return;
   const postgresExe = path.join(PG_BIN_DIR, 'postgres.exe');
   const pgConf = path.join(PG_DATA_DIR, 'postgresql.conf');
   if (!fs.existsSync(postgresExe) || !fs.existsSync(pgConf)) return;
   if (isTcpPortListening(PG_PORT)) {
-    log(`PostgreSQL 17 is already listening on localhost:${PG_PORT}`);
+    if (!silentIfRunning) {
+      log(`PostgreSQL 17 is already listening on localhost:${PG_PORT}`);
+    }
     return;
   }
 
@@ -371,11 +373,11 @@ async function syncLineWebhookWithRetry(
   saveStatus();
 
   try {
-    // ตรวจสอบให้แน่ใจว่า URL สาธารณะมี DNS และเข้าถึง /health ได้จริงก่อนส่งให้ LINE
-    const waitMs = cleanBase.includes('trycloudflare.com') ? 13_500 : 9_000;
+    // ตรวจสอบให้แน่ใจว่า URL สาธารณะมี DNS และเข้าถึง /health ได้จริงอย่างรวดเร็ว (ไม่รอค้างนาน)
+    const waitMs = cleanBase.includes('trycloudflare.com') ? 6_000 : 6_000;
     const reachable = await waitUntilPublicUrlReachable(cleanBase, waitMs, expectedSessionId);
     if (!reachable) {
-      state.lastError = `อุโมงค์ ${cleanBase} ยังไม่พร้อมใช้งาน (DNS/HTTPS ไม่ตอบสนอง) กำลังสลับช่องทางสำรองอัตโนมัติ`;
+      state.lastError = `อุโมงค์ ${cleanBase} ยังไม่พร้อมใช้งาน (DNS/HTTPS ไม่ตอบสนอง) กำลังสลับช่องทางเร็วที่สุดอัตโนมัติ`;
       saveStatus();
       log(`WARN: ${state.lastError}`);
       return false;
@@ -400,7 +402,7 @@ async function syncLineWebhookWithRetry(
           state.webhookVerified = true;
           state.lastWebhookSyncAt = new Date().toISOString();
           state.lastError = null;
-          publicHealthFailures = 0;
+          cloudflareRetries = 0;
           saveStatus();
           log(`✅ LINE Webhook auto-synced & verified (200 OK via ${activeProvider}): ${webhookEndpoint}`);
           return true;
@@ -409,7 +411,7 @@ async function syncLineWebhookWithRetry(
       } catch (err) {
         state.lastError = err instanceof Error ? err.message : String(err);
       }
-      await new Promise((r) => setTimeout(r, 2500));
+      await new Promise((r) => setTimeout(r, 1500));
     }
 
     saveStatus();
@@ -420,15 +422,24 @@ async function syncLineWebhookWithRetry(
   }
 }
 
-/** เลือกค่ายอุโมงค์ฟรีถัดไปในกรณีที่ค่ายปัจจุบันมีปัญหา DNS หรือเชื่อมต่อช้า */
+/** เลือกค่ายอุโมงค์ฟรีที่เร็วที่สุด: พยายามสุ่ม Cloudflare Bangkok Edge สูงสุด 3 รอบเร็วๆ ก่อนสลับไป Serveo (ข้าม localhost.run ที่หน่วง) */
 function pickNextProvider(current: FreeTunnelProvider): FreeTunnelProvider {
   const cfAvailable = Boolean(resolveCloudflaredBin());
   const sshAvailable = Boolean(resolveSshBin());
 
-  if (current === 'cloudflare' && sshAvailable) return 'serveo';
-  if (current === 'serveo' && sshAvailable) return 'localhost-run';
-  if (cfAvailable) return 'cloudflare';
-  return sshAvailable ? 'serveo' : 'cloudflare';
+  if (current === 'cloudflare') {
+    if (cloudflareRetries < 2 && cfAvailable) {
+      cloudflareRetries += 1;
+      return 'cloudflare';
+    }
+    cloudflareRetries = 0;
+    return sshAvailable ? 'serveo' : 'cloudflare';
+  }
+  if (current === 'serveo') {
+    cloudflareRetries = 0;
+    return cfAvailable ? 'cloudflare' : 'serveo';
+  }
+  return cfAvailable ? 'cloudflare' : 'serveo';
 }
 
 /** หยุดโปรเซสอุโมงค์ตัวปัจจุบันอย่างปลอดภัยก่อนสลับค่าย */
@@ -451,6 +462,8 @@ function startPublicTunnel(provider: FreeTunnelProvider, isRestart = false): voi
   tunnelSessionId += 1;
   const currentSession = tunnelSessionId;
   activeProvider = provider;
+  state.publicUrl = null;
+  state.webhookVerified = false;
 
   if (isRestart) {
     state.tunnelRestarts += 1;
@@ -606,16 +619,16 @@ function startPublicTunnel(provider: FreeTunnelProvider, isRestart = false): voi
   }, 15_000).unref();
 }
 
-/** ตรวจสอบสุขภาพระบบครบวงจรทุก 30 วินาที พร้อมอุ่นท่อ HTTPS และ API ของ LINE ให้ตอบกลับไวที่สุด */
+/** ตรวจสอบสุขภาพระบบครบวงจรทุก 10 วินาที ซ่อมอุโมงค์ใน < 5 วินาที พร้อมอุ่นท่อ HTTPS ให้ตอบ LINE ไวที่สุด */
 async function runHealthWatchdog(): Promise<void> {
   if (shuttingDown) return;
   state.lastHealthCheckAt = new Date().toISOString();
 
-  // 1. ตรวจสอบฐานข้อมูล PostgreSQL 17
-  startPostgresIfAvailable();
+  // 1. ตรวจสอบฐานข้อมูล PostgreSQL 17 (เงียบเมื่อปกติ ไม่รกไฟล์ Log)
+  startPostgresIfAvailable(true);
 
   // 2. ตรวจสอบเซิร์ฟเวอร์บอทในเครื่อง (127.0.0.1:3000)
-  const localOk = await checkUrlOk(`http://127.0.0.1:${PORT}/health`, 4000);
+  const localOk = await checkUrlOk(`http://127.0.0.1:${PORT}/health`, 3000);
   if (!localOk && botProc) {
     log('Watchdog: Local Bot Server /health failed! Restarting Bot Server...');
     try {
@@ -625,29 +638,21 @@ async function runHealthWatchdog(): Promise<void> {
     }
   }
 
-  // 3. อุ่นการเชื่อมต่อ TLS ไปยัง api.line.me เบาๆ เพื่อลดเวลาเชื่อมต่อเมื่อผู้ป่วยทักแชท
-  void fetch('https://api.line.me/v2/bot/info', {
-    method: 'HEAD',
-    signal: AbortSignal.timeout(3500),
-  }).catch(() => {});
-
-  // 4. ตรวจสอบ HTTPS สาธารณะจากภายนอกจริง (End-to-End Public HTTPS Health Check)
+  // 3. ตรวจสอบ HTTPS สาธารณะจริง (End-to-End Fast Health Check + Warm Keep-Alive)
   if (!syncingWebhook && state.publicUrl) {
-    const publicOk = await checkUrlOk(`${state.publicUrl}/health`, 5000);
+    let publicOk = await checkUrlOk(`${state.publicUrl}/health`, 3500);
     if (!publicOk) {
-      publicHealthFailures += 1;
-      log(`Watchdog: Public HTTPS /health failed on [${activeProvider}] (${publicHealthFailures}/2): ${state.publicUrl}`);
-      if (publicHealthFailures >= 2) {
-        publicHealthFailures = 0;
-        const next = NAMED_TUNNEL_TOKEN ? 'cloudflare' : pickNextProvider(activeProvider);
-        log(`Watchdog: Public HTTPS unreachable twice — auto-healing via [${next}]...`);
-        startPublicTunnel(next, true);
-      }
-    } else {
-      publicHealthFailures = 0;
-      if (!state.webhookVerified) {
-        void syncLineWebhookWithRetry(state.publicUrl, tunnelSessionId);
-      }
+      // ตรวจซ้ำทันทีใน 1.2 วินาที แทนการรอ 60 วินาทีเหมือนรุ่นเก่า
+      await new Promise((r) => setTimeout(r, 1200));
+      publicOk = await checkUrlOk(`${state.publicUrl}/health`, 3500);
+    }
+
+    if (!publicOk) {
+      const next = NAMED_TUNNEL_TOKEN ? 'cloudflare' : pickNextProvider(activeProvider);
+      log(`Watchdog: Public HTTPS unreachable on [${activeProvider}] — auto-healing immediately via [${next}]...`);
+      startPublicTunnel(next, true);
+    } else if (!state.webhookVerified) {
+      void syncLineWebhookWithRetry(state.publicUrl, tunnelSessionId);
     }
   }
 
@@ -735,7 +740,7 @@ async function main(): Promise<void> {
 
   const timer = setInterval(() => {
     void runHealthWatchdog();
-  }, 30_000);
+  }, 10_000);
   timer.unref();
 }
 

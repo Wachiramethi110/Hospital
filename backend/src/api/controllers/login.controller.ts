@@ -46,8 +46,15 @@ export class AuthController {
       return reply.code(400).send({ error: 'กรุณากรอกชื่อผู้ใช้และรหัสผ่าน' });
     }
 
-    // ดึงข้อมูลบัญชีล่าสุดจาก PostgreSQL 17 (กรณีแอดมินเพิ่งแก้รหัสหรือเพิ่มผู้ใช้ใน DBeaver โดยตรง)
-    await this.ctx.pgAdminsSync?.pullFromPostgresToSqlite(this.ctx.db.admins);
+    // ดึงข้อมูลบัญชีล่าสุดจาก PostgreSQL 17 (กรณีแก้รหัสหรือเพิ่มผู้ใช้ใน DBeaver โดยตรง) และประกันว่ามี Superadmin เสมอ
+    const pulled = await this.ctx.pgAdminsSync?.pullFromPostgresToSqlite(this.ctx.db.admins);
+    const ensuredSuper = this.ctx.db.admins.ensureDefaultSuperadmin(
+      this.ctx.env.SUPERADMIN_USERNAME,
+      this.ctx.env.SUPERADMIN_PASSWORD,
+    );
+    if (pulled && ensuredSuper) {
+      await this.ctx.pgAdminsSync?.pushAllFromSqliteToPostgres(this.ctx.db.admins);
+    }
 
     const matchedAdmin = this.ctx.db.admins.verifyCredentials(
       parsed.data.username,
@@ -70,7 +77,11 @@ export class AuthController {
       void this.ctx.pgAdminsSync?.syncLastLogin(matchedAdmin.username, matchedAdmin.last_login_at);
     }
 
-    const token = signSessionToken(matchedAdmin.username, this.ctx.env.SESSION_SECRET);
+    const token = signSessionToken(
+      matchedAdmin.username,
+      this.ctx.env.SESSION_SECRET,
+      matchedAdmin.role,
+    );
     const isHttps =
       this.ctx.env.NODE_ENV === 'production' || request.headers['x-forwarded-proto'] === 'https';
 
@@ -96,12 +107,22 @@ export class AuthController {
     return { ok: true };
   };
 
-  /** GET /admin/api/me — ตรวจสอบสถานะล็อกอินปัจจุบันของ Frontend */
+  /** GET /admin/api/me — ตรวจสอบสถานะล็อกอินและสิทธิ์ล่าสุดจากฐานข้อมูล */
   public getSession = async (request: FastifyRequest) => {
     const token = request.cookies?.[SESSION_COOKIE_NAME];
     const session = verifySessionToken(token, this.ctx.env.SESSION_SECRET);
     if (!session) return { authenticated: false };
-    return { authenticated: true, username: session.username };
+
+    const liveUser = this.ctx.db.admins.getByUsername(session.username);
+    if (!liveUser || !liveUser.is_active) {
+      return { authenticated: false };
+    }
+    return {
+      authenticated: true,
+      username: liveUser.username,
+      display_name: liveUser.display_name,
+      role: liveUser.role,
+    };
   };
 
   // ─── การจัดการบัญชีผู้ใช้ในตาราง admins (CRUD + ซิงก์ PostgreSQL 17) ─────────

@@ -2,89 +2,36 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-:root {
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+@theme {
+  --font-sans: 'Leelawadee UI', 'Noto Sans Thai', 'Sarabun', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --animate-pop: pop-in 160ms cubic-bezier(0.23, 1, 0.32, 1) forwards;
+
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+      transform: scale(0.97) translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+    }
+  }
 }
 
 @layer base {
   html {
-    color-scheme: light;
-    font-size: 16px;
-    font-family: 'Leelawadee UI', 'Noto Sans Thai', 'Sarabun', 'Segoe UI', system-ui, -apple-system, sans-serif;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-    text-rendering: optimizeLegibility;
-    line-height: 1.55;
+    @apply font-sans text-base leading-relaxed antialiased [color-scheme:light];
   }
 
   html.dark {
-    color-scheme: dark;
-  }
-
-  .dark select option {
-    background-color: #161821;
-    color: #f4f4f5;
+    @apply [color-scheme:dark];
   }
 
   body {
-    @apply bg-zinc-50 text-[15px] text-zinc-900 dark:bg-[#09090b] dark:text-zinc-100 selection:bg-teal-500/20 selection:text-teal-600 dark:selection:text-teal-300;
+    @apply bg-zinc-50 text-[15px] text-zinc-900 selection:bg-teal-500/20 selection:text-teal-700 dark:bg-zinc-950 dark:text-zinc-100 dark:selection:text-teal-300;
   }
-}
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
-}
-
-/* Tactile button press physics */
-.pressable {
-  transition:
-    transform 150ms var(--ease-out),
-    background-color 150ms ease,
-    border-color 150ms ease,
-    color 150ms ease,
-    opacity 150ms ease;
-}
-
-.pressable:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-/* Modal subtle entrance from scale(0.96) */
-@keyframes modalIn {
-  from {
-    opacity: 0;
-    transform: scale(0.96) translateY(4px);
+  .dark select option {
+    @apply bg-zinc-900 text-zinc-100;
   }
-  to {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
-}
-
-.modal-animate {
-  animation: modalIn 180ms var(--ease-out) forwards;
-}
-
-/* Ultra-clean minimal scrollbars */
-::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: rgba(161, 161, 170, 0.28);
-  border-radius: 9999px;
-}
-
-.dark ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(161, 161, 170, 0.48);
 }

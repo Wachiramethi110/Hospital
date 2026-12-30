@@ -6,11 +6,14 @@ import { createDatabase } from '../../src/database/index.js';
 describe('Admin REST API & Simulator (/admin/api/*)', () => {
   let built: BuiltApp;
   let sessionCookie: string;
+  let regularAdminCookie: string;
 
   beforeEach(async () => {
     const env = loadEnv({
       NODE_ENV: 'test',
       DB_PATH: ':memory:',
+      SUPERADMIN_USERNAME: 'Superadmin',
+      SUPERADMIN_PASSWORD: 'super-password-999',
       ADMIN_USERNAME: 'admin',
       ADMIN_PASSWORD: 'test-password-123',
       SESSION_SECRET: 'test-session-secret-0123456789abcdef',
@@ -23,14 +26,31 @@ describe('Admin REST API & Simulator (/admin/api/*)', () => {
       logger: false,
     });
 
-    const loginRes = await built.app.inject({
+    // ล็อกอินด้วย Superadmin สำหรับทดสอบฟีเจอร์ทั้งหมดรวมถึงเมนูระบบ (#system)
+    const superLoginRes = await built.app.inject({
+      method: 'POST',
+      url: '/admin/api/login',
+      payload: { username: 'Superadmin', password: 'super-password-999' },
+    });
+    expect(superLoginRes.statusCode).toBe(200);
+    expect(superLoginRes.json().role).toBe('superadmin');
+    const superCookieHeader = superLoginRes.headers['set-cookie'];
+    sessionCookie = Array.isArray(superCookieHeader)
+      ? superCookieHeader[0]!
+      : String(superCookieHeader);
+
+    // ล็อกอินด้วย Admin (พนักงานทั่วไป) สำหรับทดสอบการจำกัดสิทธิ์ RBAC
+    const adminLoginRes = await built.app.inject({
       method: 'POST',
       url: '/admin/api/login',
       payload: { username: 'admin', password: 'test-password-123' },
     });
-    expect(loginRes.statusCode).toBe(200);
-    const cookieHeader = loginRes.headers['set-cookie'];
-    sessionCookie = Array.isArray(cookieHeader) ? cookieHeader[0]! : String(cookieHeader);
+    expect(adminLoginRes.statusCode).toBe(200);
+    expect(adminLoginRes.json().role).toBe('admin');
+    const adminCookieHeader = adminLoginRes.headers['set-cookie'];
+    regularAdminCookie = Array.isArray(adminCookieHeader)
+      ? adminCookieHeader[0]!
+      : String(adminCookieHeader);
   });
 
   afterEach(async () => {
@@ -289,18 +309,97 @@ describe('Admin REST API & Simulator (/admin/api/*)', () => {
     });
     expect(delNurse.statusCode).toBe(200);
 
-    // 5) Trying to delete the last remaining active admin is blocked with 400
+    // 5) Trying to delete or demote the last active Superadmin is strictly blocked with 400
     const listRes = await built.app.inject({
       method: 'GET',
       url: '/admin/api/admins',
       headers: { cookie: sessionCookie },
     });
-    const lastAdminId = listRes.json()[0].id;
-    const delLast = await built.app.inject({
+    const superRow = listRes.json().find((u: { role: string }) => u.role === 'superadmin');
+    expect(superRow).toBeTruthy();
+
+    const delLastSuper = await built.app.inject({
       method: 'DELETE',
-      url: `/admin/api/admins/${lastAdminId}`,
+      url: `/admin/api/admins/${superRow.id}`,
       headers: { cookie: sessionCookie },
     });
-    expect(delLast.statusCode).toBe(400);
+    expect(delLastSuper.statusCode).toBe(400);
+
+    const demoteLastSuper = await built.app.inject({
+      method: 'PUT',
+      url: `/admin/api/admins/${superRow.id}`,
+      headers: { cookie: sessionCookie },
+      payload: { role: 'admin' },
+    });
+    expect(demoteLastSuper.statusCode).toBe(400);
+  });
+
+  it('enforces Superadmin-only RBAC on #system routes (403 for regular admin) and allows Superadmin to reset admin passwords & suspend sessions live', async () => {
+    // 1) Admin ทั่วไปเข้าหน้างานประจำได้ปกติ (ภาพรวม, คลินิก, แชทสด)
+    const allowedOverview = await built.app.inject({
+      method: 'GET',
+      url: '/admin/api/overview',
+      headers: { cookie: regularAdminCookie },
+    });
+    expect(allowedOverview.statusCode).toBe(200);
+
+    // 2) Admin ทั่วไปต้องถูกบล็อก (403 Forbidden) ทุกเส้นทางในหมวด #system (ทดสอบ/ตั้งค่า/ฐานข้อมูล/บัญชี Admin)
+    const forbiddenChecks = [
+      { method: 'GET' as const, url: '/admin/api/admins' },
+      { method: 'POST' as const, url: '/admin/api/admins', payload: { username: 'hacker', password: '123' } },
+      { method: 'GET' as const, url: '/admin/api/settings' },
+      { method: 'PUT' as const, url: '/admin/api/settings', payload: { main_phone: '000' } },
+      { method: 'POST' as const, url: '/admin/api/simulate', payload: { message: 'เปิดไหม' } },
+      { method: 'GET' as const, url: '/admin/api/runtime' },
+      { method: 'GET' as const, url: '/admin/api/db/stats' },
+      { method: 'GET' as const, url: '/admin/api/backup' },
+    ];
+    for (const req of forbiddenChecks) {
+      const res = await built.app.inject({
+        ...req,
+        headers: { cookie: regularAdminCookie },
+      });
+      expect(res.statusCode).toBe(403);
+    }
+
+    // 3) Superadmin เปลี่ยนรหัสผ่านของ Admin และระงับบัญชีได้ทันที (คุกกี้เดิมของ Admin ถูกตัดสิทธิ์ 401 ทันที)
+    const listAdmins = await built.app.inject({
+      method: 'GET',
+      url: '/admin/api/admins',
+      headers: { cookie: sessionCookie },
+    });
+    const adminRow = listAdmins.json().find((u: { username: string }) => u.username === 'admin');
+    expect(adminRow).toBeTruthy();
+
+    const resetPass = await built.app.inject({
+      method: 'PUT',
+      url: `/admin/api/admins/${adminRow.id}`,
+      headers: { cookie: sessionCookie },
+      payload: { password: 'new-admin-pass-2026' },
+    });
+    expect(resetPass.statusCode).toBe(200);
+
+    const loginNewPass = await built.app.inject({
+      method: 'POST',
+      url: '/admin/api/login',
+      payload: { username: 'admin', password: 'new-admin-pass-2026' },
+    });
+    expect(loginNewPass.statusCode).toBe(200);
+
+    // ระงับบัญชี Admin -> คุกกี้เดิมต้องใช้ไม่ได้ทันที (401)
+    const suspendRes = await built.app.inject({
+      method: 'PUT',
+      url: `/admin/api/admins/${adminRow.id}`,
+      headers: { cookie: sessionCookie },
+      payload: { is_active: false },
+    });
+    expect(suspendRes.statusCode).toBe(200);
+
+    const revokedCheck = await built.app.inject({
+      method: 'GET',
+      url: '/admin/api/overview',
+      headers: { cookie: regularAdminCookie },
+    });
+    expect(revokedCheck.statusCode).toBe(401);
   });
 });

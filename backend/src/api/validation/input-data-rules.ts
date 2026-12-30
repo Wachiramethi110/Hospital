@@ -21,7 +21,7 @@ export const createAdminUserSchema = z.object({
   username: z.string().trim().min(2, 'ชื่อผู้ใช้ต้องมีอย่างน้อย 2 ตัวอักษร').max(50),
   password: z.string().min(3, 'รหัสผ่านต้องมีอย่างน้อย 3 ตัวอักษร').max(120),
   display_name: z.string().trim().max(100).optional().default(''),
-  role: z.enum(['admin', 'staff']).optional().default('admin'),
+  role: z.enum(['superadmin', 'admin', 'staff']).optional().default('admin'),
   is_active: z.boolean().optional().default(true),
 });
 
@@ -30,7 +30,7 @@ export const updateAdminUserSchema = z.object({
   username: z.string().trim().min(2, 'ชื่อผู้ใช้ต้องมีอย่างน้อย 2 ตัวอักษร').max(50).optional(),
   password: z.string().max(120).optional(),
   display_name: z.string().trim().max(100).optional(),
-  role: z.enum(['admin', 'staff']).optional(),
+  role: z.enum(['superadmin', 'admin', 'staff']).optional(),
   is_active: z.boolean().optional(),
 });
 
@@ -176,11 +176,57 @@ export const staffTemplatesSchema = z.object({
     .max(25),
 });
 
-/** ข้อมูลส่งข้อความแชทสดหรือส่งการ์ดคลินิกหาผู้ป่วย */
+/** ข้อมูลส่งข้อความแชทสดหรือส่งข้อมูลคลินิกหาผู้ป่วย */
 export const handoverReplySchema = z.object({
   text: z.string().max(1500).optional(),
   clinicId: z.string().min(1).optional(),
   closeAndReturnToBot: z.boolean().optional().default(false),
+  forceTakeOver: z.boolean().optional().default(false),
+});
+
+/** ข้อมูลรับเคส (Assign / Take Over) หรือปล่อยเคส */
+export const handoverAssignSchema = z.object({
+  release: z.boolean().optional().default(false),
+});
+
+/** ข้อมูลปรับแท็กแผนกและความเร่งด่วนของห้องแชท */
+export const handoverMetaSchema = z.object({
+  department_tag: z
+    .enum([
+      'นัดหมาย',
+      'ห้องบัตร',
+      'สิทธิ/ใบส่งตัว',
+      'ห้องยา/แล็บ',
+      'ทันตกรรม',
+      'ฝากครรภ์/เด็ก',
+      'อาการป่วย/คัดกรอง',
+      'ทั่วไป',
+    ])
+    .optional(),
+  priority: z.enum(['normal', 'urgent']).optional(),
+});
+
+/** ข้อมูลบันทึกคำตอบจากแชทสดเป็น FAQ ใน 1 คลิก (สถานะรอหน่วยงานยืนยัน) */
+export const handoverSaveFaqSchema = z.object({
+  category: z
+    .enum([
+      'general',
+      'hours',
+      'appointments',
+      'rights',
+      'pharmacy_lab',
+      'clinical',
+      'documents',
+      'visiting',
+      'location',
+      'contact',
+    ])
+    .optional()
+    .default('general'),
+  question_th: z.string().trim().min(2, 'กรุณาระบุคำถามอย่างน้อย 2 ตัวอักษร').max(300),
+  keywords: z.array(z.string().trim().min(1)).optional().default([]),
+  answer_th: z.string().trim().min(2, 'กรุณาระบุคำตอบอย่างน้อย 2 ตัวอักษร').max(3500),
+  related_clinic_id: z.string().min(1).nullable().optional().default(null),
 });
 
 /** ข้อมูลสลับโหมดดูแลแชท BOT <-> HUMAN */

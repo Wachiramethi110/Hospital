@@ -9,6 +9,8 @@
 import crypto from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { AppEnv } from '../../settings/env-config.js';
+import type { AdminRole } from '../../database/database-types.js';
+import type { DatabaseContext } from '../../database/index.js';
 import { SlidingWindowRateLimiter } from '../../chatbot/safety/spam-protection.js';
 
 export const SESSION_COOKIE_NAME = 'kalasin_admin_session';
@@ -22,10 +24,15 @@ export function safeCompare(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-/** สร้างโทเคนเซสชันที่ลงนามด้วย HMAC-SHA256 */
-export function signSessionToken(username: string, secret: string): string {
+/** สร้างโทเคนเซสชันที่ลงนามด้วย HMAC-SHA256 (แนบระดับสิทธิ์ role ไว้ด้วย) */
+export function signSessionToken(
+  username: string,
+  secret: string,
+  role: AdminRole = 'admin',
+): string {
   const payload = JSON.stringify({
     u: username,
+    r: role,
     exp: Date.now() + SESSION_TTL_MS,
   });
   const encoded = Buffer.from(payload, 'utf8').toString('base64url');
@@ -37,7 +44,7 @@ export function signSessionToken(username: string, secret: string): string {
 export function verifySessionToken(
   token: string | undefined,
   secret: string,
-): { username: string } | null {
+): { username: string; role: AdminRole } | null {
   if (!token || !token.includes('.')) return null;
   const [encoded, sig] = token.split('.');
   if (!encoded || !sig) return null;
@@ -48,10 +55,13 @@ export function verifySessionToken(
   try {
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
       u?: string;
+      r?: string;
       exp?: number;
     };
     if (!parsed.u || !parsed.exp || Date.now() > parsed.exp) return null;
-    return { username: parsed.u };
+    const role: AdminRole =
+      parsed.r === 'superadmin' ? 'superadmin' : parsed.r === 'staff' ? 'staff' : 'admin';
+    return { username: parsed.u, role };
   } catch {
     return null;
   }
@@ -104,8 +114,8 @@ export class LoginBruteForceGuard {
   }
 }
 
-/** Fastify preHandler Hook สำหรับป้องกันทุก Endpoint ภายใต้ /admin/api/* */
-export function createRequireAdminAuth(env: AppEnv) {
+/** Fastify preHandler Hook สำหรับป้องกันทุก Endpoint ภายใต้ /admin/api/* (ตรวจสถานะบัญชีสดจาก DB ด้วย) */
+export function createRequireAdminAuth(env: AppEnv, db?: DatabaseContext) {
   return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
     if (!isSameOriginSafe(request)) {
       return reply.code(403).send({ error: 'Forbidden: Cross-origin write blocked (CSRF guard)' });
@@ -114,6 +124,32 @@ export function createRequireAdminAuth(env: AppEnv) {
     const session = verifySessionToken(token, env.SESSION_SECRET);
     if (!session) {
       return reply.code(401).send({ error: 'Unauthorized: กรุณาเข้าสู่ระบบผู้ดูแลก่อน' });
+    }
+    if (db) {
+      const liveUser = db.admins.getByUsername(session.username);
+      if (!liveUser || !liveUser.is_active) {
+        return reply.code(401).send({ error: 'Unauthorized: บัญชีผู้ใช้นี้ถูกระงับหรือถูกลบออกจากระบบแล้ว' });
+      }
+    }
+  };
+}
+
+/** Fastify preHandler Hook สำหรับเส้นทางระดับสูงสุด (Superadmin เท่านั้น: ทดสอบ/ตั้งค่า/จัดการบัญชี Admin/ฐานข้อมูล) */
+export function createRequireSuperadmin(env: AppEnv, db: DatabaseContext) {
+  return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    const token = request.cookies?.[SESSION_COOKIE_NAME];
+    const session = verifySessionToken(token, env.SESSION_SECRET);
+    if (!session) {
+      return reply.code(401).send({ error: 'Unauthorized: กรุณาเข้าสู่ระบบก่อน' });
+    }
+    const liveUser = db.admins.getByUsername(session.username);
+    if (!liveUser || !liveUser.is_active) {
+      return reply.code(401).send({ error: 'Unauthorized: บัญชีผู้ใช้นี้ถูกระงับหรือถูกลบออกจากระบบแล้ว' });
+    }
+    if (liveUser.role !== 'superadmin') {
+      return reply.code(403).send({
+        error: 'Forbidden: สงวนสิทธิ์เฉพาะ Superadmin เท่านั้น หากมีปัญหาหรือต้องการแก้ไขระบบกรุณาติดต่อ Superadmin',
+      });
     }
   };
 }
